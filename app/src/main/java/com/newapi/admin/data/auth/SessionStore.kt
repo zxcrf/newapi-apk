@@ -6,7 +6,6 @@ import com.newapi.admin.data.AppJson
 import com.newapi.admin.data.model.SelfUser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.serialization.encodeToString
 
 enum class AuthMode { NONE, SESSION, PAT }
 
@@ -59,7 +58,7 @@ class SessionStore(context: Context) {
             .putString(K_ACCESS_TOKEN, KeystoreCrypto.encrypt(next.accessToken))
             .putLong(K_ACCESS_EXPIRES, next.accessExpiresAt)
             .putString(K_SID, next.sid)
-            .putString(K_USER, KeystoreCrypto.encrypt(next.user?.let { AppJson.encodeToString(it) } ?: ""))
+            .putString(K_USER, KeystoreCrypto.encrypt(next.user?.let { AppJson.encodeToString(SelfUser.serializer(), it) } ?: ""))
             .putString(K_USERNAME, next.username)
             .putString(K_PASSWORD, KeystoreCrypto.encrypt(next.password))
             .putString(K_PAT, KeystoreCrypto.encrypt(next.pat))

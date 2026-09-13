@@ -31,6 +31,8 @@ class OAuthWebActivity : ComponentActivity() {
         requestHighestRefreshRate()
         val authorizeUrl = intent.getStringExtra(EXTRA_URL) ?: run { finish(); return }
         val siteHost = intent.getStringExtra(EXTRA_SITE_HOST).orEmpty()
+        val expectedState = intent.getStringExtra(EXTRA_STATE).orEmpty()
+        var finished = false
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -52,6 +54,9 @@ class OAuthWebActivity : ComponentActivity() {
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     progress.visibility = android.view.View.VISIBLE
+                    // Redirects that follow GitHub's POST are not always routed through shouldOverrideUrlLoading,
+                    // so check again here and abort the page load before the site's web UI can take over the flow.
+                    if (handle(Uri.parse(url))) view.stopLoading()
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
@@ -59,8 +64,15 @@ class OAuthWebActivity : ComponentActivity() {
                 }
 
                 private fun handle(uri: Uri): Boolean {
-                    val isCallback = uri.host.equals(siteHost, ignoreCase = true) && uri.path.orEmpty().startsWith("/oauth/")
-                    if (!isCallback) return false
+                    if (finished) return true
+                    val state = runCatching { uri.getQueryParameter("state") }.getOrNull()
+                    val hasResult = runCatching { uri.getQueryParameter("code") != null || uri.getQueryParameter("error") != null }.getOrDefault(false)
+                    // Match on the state we minted (works even when the OAuth app's callback host differs from the
+                    // address typed into the app); fall back to host + /oauth/ path for older setups.
+                    val stateMatches = expectedState.isNotEmpty() && state == expectedState && hasResult
+                    val hostMatches = uri.host.equals(siteHost, ignoreCase = true) && uri.path.orEmpty().startsWith("/oauth/")
+                    if (!stateMatches && !hostMatches) return false
+                    finished = true
                     val result = Intent()
                         .putExtra(RESULT_CODE, uri.getQueryParameter("code"))
                         .putExtra(RESULT_STATE, uri.getQueryParameter("state"))
@@ -86,13 +98,15 @@ class OAuthWebActivity : ComponentActivity() {
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_SITE_HOST = "site_host"
+        const val EXTRA_STATE = "state"
         const val RESULT_CODE = "code"
         const val RESULT_STATE = "state"
         const val RESULT_ERROR = "error"
 
-        fun intent(context: Context, authorizeUrl: String, siteHost: String): Intent =
+        fun intent(context: Context, authorizeUrl: String, siteHost: String, state: String): Intent =
             Intent(context, OAuthWebActivity::class.java)
                 .putExtra(EXTRA_URL, authorizeUrl)
                 .putExtra(EXTRA_SITE_HOST, siteHost)
+                .putExtra(EXTRA_STATE, state)
     }
 }

@@ -86,7 +86,7 @@ fun LoginScreen(vm: LoginViewModel = viewModel()) {
         val launch = s.oauthLaunch ?: return@LaunchedEffect
         val host = s.baseUrl.toHttpUrlOrNull()?.host ?: ""
         vm.consumeOauthLaunch()
-        oauthLauncher.launch(OAuthWebActivity.intent(context, launch.first, host))
+        oauthLauncher.launch(OAuthWebActivity.intent(context, launch.first, host, launch.second))
     }
 
     Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
