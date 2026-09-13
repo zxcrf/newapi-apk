@@ -28,7 +28,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.newapi.admin.ui.common.CompactTopBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -62,7 +62,7 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, vm: Dash
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
+            CompactTopBar(
                 scrollBehavior = scrollBehavior,
                 title = {
                     Column {
