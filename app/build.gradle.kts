@@ -33,8 +33,11 @@ android {
         applicationId = "com.newapi.admin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        // Every CI build gets a strictly increasing versionCode (run number + 100) so any newer artifact can be
+        // installed over an older one without bumping numbers by hand. Local builds use 100.
+        val ciRun = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = 100 + (ciRun ?: 0)
+        versionName = "1.0.2" + (ciRun?.let { "+build.$it" } ?: "")
         vectorDrawables { useSupportLibrary = true }
     }
 
