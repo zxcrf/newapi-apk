@@ -21,6 +21,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Dns
@@ -321,24 +322,64 @@ fun LogCard(log: LogEntry) {
                 if (log.group.isNotBlank()) FieldTag(Icons.Default.Group, "分组", log.group, FieldColors.group)
             }
 
-            // ── numbers ────────────────────────────────────────────────────────────────
+            // ── numbers: timing panel + tokens panel, then billing line ─────────────────
             if (isUsage) {
+                val extra = remember(log.id) { LogExtra.from(log) }
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Metric("额度", Format.quota(log.quota), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, emphasis = true)
-                    Spacer(Modifier.width(16.dp))
-                    Metric("输入", Format.number(log.prompt_tokens))
-                    Spacer(Modifier.width(12.dp))
-                    Metric("输出", Format.number(log.completion_tokens))
-                    Spacer(Modifier.width(12.dp))
-                    Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", color = when {
-                        log.use_time <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-                        log.use_time > 60 -> StatusColors.bad
-                        log.use_time > 20 -> StatusColors.warn
-                        else -> MaterialTheme.colorScheme.onSurface
-                    })
-                    Spacer(Modifier.weight(1f))
-                    if (log.is_stream) StatusChip("流式", StatusColors.info, StatusColors.infoContainer)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // timing
+                    Panel(Modifier.weight(1.15f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                if (log.is_stream) {
+                                    TimingLine("首字", extra.frtSeconds, frtColor(extra.frtSeconds))
+                                }
+                                TimingLine("耗时", log.use_time.toDouble(), durationColor(log.use_time))
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(if (log.is_stream) "流式" else "非流", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = if (log.is_stream) StatusColors.info else MaterialTheme.colorScheme.onSurfaceVariant)
+                                val tps = extra.tokensPerSecond(log)
+                                Text(if (tps != null) "${tps.toInt()} t/s" else "—", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    // tokens
+                    Panel(Modifier.weight(1f)) {
+                        Column {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(groupDigits(log.prompt_tokens), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                                Text("  /  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(groupDigits(log.completion_tokens), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                            }
+                            Text(
+                                buildString {
+                                    if (extra.cacheRead > 0) append("缓存↓ ").append(groupDigits(extra.cacheRead))
+                                    if (extra.cacheWrite > 0) { if (isNotEmpty()) append("   "); append("↑ ").append(groupDigits(extra.cacheWrite)) }
+                                    if (isEmpty()) append("输入 / 输出")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (extra.cacheRead > 0 || extra.cacheWrite > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        Format.quota(log.quota),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        extra.billingSummary(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             } else if (log.content.isNotBlank() && !expanded) {
                 Spacer(Modifier.height(6.dp))
@@ -379,11 +420,26 @@ fun LogCard(log: LogEntry) {
                     DetailLine("日志 ID", log.id.toString(), mono = true)
                 }
                 if (isUsage) {
-                    DetailSection("计费") {
+                    val extra = remember(log.id) { LogExtra.from(log) }
+                    DetailSection("计费与性能") {
                         DetailLine("额度", Format.quota(log.quota) + "  (${log.quota} 原始额度)", MaterialTheme.colorScheme.primary)
-                        DetailLine("输入 tokens", log.prompt_tokens.toString())
-                        DetailLine("输出 tokens", log.completion_tokens.toString())
-                        DetailLine("耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "")
+                        DetailLine("计费方式", extra.billingSummary())
+                        if (extra.modelPrice > 0) DetailLine("按次价格", Format.usd(extra.modelPrice, 4))
+                        else {
+                            DetailLine("模型倍率", if (extra.modelRatio > 0) "${trim(extra.modelRatio)}（输入 ${extra.pricePerM(extra.modelRatio)}/M）" else "")
+                            DetailLine("补全倍率", if (extra.completionRatio > 0) "${trim(extra.completionRatio)}（输出 ${extra.pricePerM(extra.modelRatio * extra.completionRatio)}/M）" else "")
+                            DetailLine("分组倍率", if (extra.groupRatio > 0) trim(extra.groupRatio) else "")
+                            DetailLine("缓存倍率", if (extra.cacheRatio > 0) trim(extra.cacheRatio) else "")
+                        }
+                        DetailLine("输入 tokens", groupDigits(log.prompt_tokens))
+                        DetailLine("输出 tokens", groupDigits(log.completion_tokens))
+                        DetailLine("缓存读取", if (extra.cacheRead > 0) groupDigits(extra.cacheRead) else "", StatusColors.ok)
+                        DetailLine("缓存创建", if (extra.cacheWrite > 0) groupDigits(extra.cacheWrite) + (if (extra.cacheWrite5m > 0 || extra.cacheWrite1h > 0) "（5m ${groupDigits(extra.cacheWrite5m)} · 1h ${groupDigits(extra.cacheWrite1h)}）" else "") else "", StatusColors.ok)
+                        DetailLine("首字延迟", if (extra.frtSeconds > 0) String.format(java.util.Locale.US, "%.2f s", extra.frtSeconds) else "", frtColor(extra.frtSeconds))
+                        DetailLine("总耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "", durationColor(log.use_time))
+                        DetailLine("生成速度", extra.tokensPerSecond(log)?.let { String.format(java.util.Locale.US, "%.1f tokens/s", it) } ?: "")
+                        DetailLine("上游模型", if (extra.isMapped) extra.upstreamModel else "", FieldColors.model)
+                        DetailLine("流结束", extra.streamEnd)
                     }
                 }
                 val extra = parseOther(log.other)
@@ -394,6 +450,120 @@ fun LogCard(log: LogEntry) {
                 }
             }
         }
+    }
+}
+
+/** Values pulled from the log's `other` JSON that drive the timing / token / billing panels. */
+private class LogExtra(
+    val frtMs: Double,
+    val cacheRead: Long,
+    val cacheWrite5m: Long,
+    val cacheWrite1h: Long,
+    val cacheWriteRaw: Long,
+    val modelRatio: Double,
+    val completionRatio: Double,
+    val groupRatio: Double,
+    val cacheRatio: Double,
+    val modelPrice: Double,
+    val billingMode: String,
+    val upstreamModel: String,
+    val isMapped: Boolean,
+    val streamEnd: String,
+) {
+    val frtSeconds: Double get() = if (frtMs > 0) frtMs / 1000.0 else 0.0
+    val cacheWrite: Long get() = if (cacheWrite5m > 0 || cacheWrite1h > 0) cacheWrite5m + cacheWrite1h else cacheWriteRaw
+
+    fun tokensPerSecond(log: LogEntry): Double? =
+        if (log.use_time > 0 && log.completion_tokens > 0) log.completion_tokens.toDouble() / log.use_time else null
+
+    /** Price of one million tokens at the given effective ratio (ratio 1 == quota 1 per token). */
+    fun pricePerM(ratio: Double): String = Format.quota((ratio * (if (groupRatio > 0) groupRatio else 1.0) * 1_000_000).toLong())
+
+    fun billingSummary(): String {
+        val parts = mutableListOf<String>()
+        if (modelPrice > 0) parts += "按次 ${Format.usd(modelPrice, 4)}"
+        else if (modelRatio > 0) parts += "${pricePerM(modelRatio)} / ${pricePerM(modelRatio * (if (completionRatio > 0) completionRatio else 1.0))} /M"
+        if (billingMode.isNotBlank() && billingMode != "default") parts += billingMode
+        if (groupRatio > 0 && groupRatio != 1.0) parts += "分组×${trim(groupRatio)}"
+        if (isMapped && upstreamModel.isNotBlank()) parts += "→ $upstreamModel"
+        return parts.joinToString(" · ")
+    }
+
+    companion object {
+        fun from(log: LogEntry): LogExtra {
+            val o = try {
+                com.newapi.admin.data.AppJson.parseToJsonElement(log.other) as? kotlinx.serialization.json.JsonObject
+            } catch (e: Exception) { null }
+            fun d(k: String): Double = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0
+            fun l(k: String): Long = d(k).toLong()
+            fun str(k: String): String = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
+            fun b(k: String): Boolean = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+            val stream = o?.get("stream_status") as? kotlinx.serialization.json.JsonObject
+            val streamEnd = listOfNotNull(
+                (stream?.get("end_reason") as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
+                (stream?.get("end_error") as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            return LogExtra(
+                frtMs = d("frt"),
+                cacheRead = l("cache_tokens"),
+                cacheWrite5m = l("cache_creation_tokens_5m"),
+                cacheWrite1h = l("cache_creation_tokens_1h"),
+                cacheWriteRaw = l("cache_creation_tokens"),
+                modelRatio = d("model_ratio"),
+                completionRatio = d("completion_ratio"),
+                groupRatio = d("group_ratio"),
+                cacheRatio = d("cache_ratio"),
+                modelPrice = d("model_price"),
+                billingMode = str("billing_mode"),
+                upstreamModel = str("upstream_model_name"),
+                isMapped = b("is_model_mapped"),
+                streamEnd = streamEnd,
+            )
+        }
+    }
+}
+
+private fun trim(v: Double): String = if (v == v.toLong().toDouble()) v.toLong().toString() else String.format(java.util.Locale.US, "%.4g", v)
+private fun groupDigits(n: Long): String = String.format(java.util.Locale.US, "%,d", n)
+
+@Composable
+private fun frtColor(seconds: Double): Color = when {
+    seconds <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+    seconds <= 1.0 -> StatusColors.ok
+    seconds <= 3.0 -> MaterialTheme.colorScheme.onSurface
+    seconds <= 8.0 -> StatusColors.warn
+    else -> StatusColors.bad
+}
+
+@Composable
+private fun durationColor(seconds: Long): Color = when {
+    seconds <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+    seconds <= 10 -> MaterialTheme.colorScheme.onSurface
+    seconds <= 30 -> StatusColors.warn
+    else -> StatusColors.bad
+}
+
+@Composable
+private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) { content() }
+}
+
+@Composable
+private fun TimingLine(label: String, seconds: Double, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${seconds.toLong()}s",
+            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = color,
+        )
     }
 }
 
@@ -420,19 +590,6 @@ private fun FieldTag(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
         Text(label, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f))
         Spacer(Modifier.width(4.dp))
         Text(value, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun Metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface, emphasis: Boolean = false) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            value,
-            style = if (emphasis) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-            fontWeight = if (emphasis) FontWeight.Bold else FontWeight.Medium,
-            color = color,
-        )
     }
 }
 
