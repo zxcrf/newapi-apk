@@ -156,7 +156,9 @@ class ChannelEditViewModel(private val channelId: Int) : ViewModel() {
             put("openai_organization", f.openaiOrganization.trim())
             put("remark", f.remark.trim())
             put("auto_ban", if (f.autoBan) 1 else 0)
-            put("status", f.status)
+            // The update endpoint rejects any body that carries `status` ("Invalid parameters"); enabling or
+            // disabling goes through the dedicated status endpoint below instead. Creation accepts it.
+            if (isNew) put("status", f.status)
         }
         viewModelScope.launch {
             _state.update { it.copy(saving = true) }
@@ -165,7 +167,17 @@ class ChannelEditViewModel(private val channelId: Int) : ViewModel() {
                 service.createChannel(channel, mode = if (multi) "batch" else "single")
             } else service.updateChannel(channel)
             when (r) {
-                is ApiResult.Ok -> { Graph.notify(if (isNew) "渠道已创建" else "渠道已保存"); _state.update { it.copy(saving = false, saved = true) } }
+                is ApiResult.Ok -> {
+                    val original = _state.value.original
+                    if (!isNew && original != null && original.status != f.status) {
+                        when (val sr = service.updateChannelStatus(f.id, f.status)) {
+                            is ApiResult.Ok -> {}
+                            is ApiResult.Err -> Graph.notify("渠道已保存，但状态切换失败：${sr.message}")
+                        }
+                    }
+                    Graph.notify(if (isNew) "渠道已创建" else "渠道已保存")
+                    _state.update { it.copy(saving = false, saved = true) }
+                }
                 is ApiResult.Err -> { Graph.notify(r.message); _state.update { it.copy(saving = false) } }
             }
         }
