@@ -82,6 +82,8 @@ class RedemptionsViewModel : PagedViewModel<Redemption>(pageSize = 30) {
 
     init { refresh() }
 
+    override fun keyOf(item: Redemption): Any = item.id
+
     override suspend fun fetch(page: Int): ApiResult<Paged<Redemption>> {
         val k = _keyword.value.trim()
         return if (k.isBlank()) service.redemptions(page, pageSize) else service.searchRedemptions(k, page, pageSize)

@@ -32,13 +32,27 @@ abstract class PagedViewModel<T>(val pageSize: Int = 20) : ViewModel() {
 
     protected abstract suspend fun fetch(page: Int): ApiResult<Paged<T>>
 
+    /**
+     * Stable identity used to de-duplicate pages. Lists such as logs grow at the top while the user pages,
+     * so page N+1 can repeat rows already shown; feeding duplicates to LazyColumn keys crashes the app.
+     */
+    protected abstract fun keyOf(item: T): Any
+
+    private fun merge(existing: List<T>, incoming: List<T>): List<T> {
+        val seen = HashSet<Any>(existing.size + incoming.size)
+        val out = ArrayList<T>(existing.size + incoming.size)
+        for (item in existing) if (seen.add(keyOf(item))) out.add(item)
+        for (item in incoming) if (seen.add(keyOf(item))) out.add(item)
+        return out
+    }
+
     fun refresh(silent: Boolean = false) {
         job?.cancel()
         job = viewModelScope.launch {
-            _state.update { it.copy(loading = !silent && it.items.isEmpty(), refreshing = silent || it.items.isNotEmpty(), error = null) }
+            _state.update { it.copy(loading = !silent && it.items.isEmpty(), refreshing = silent || it.items.isNotEmpty(), loadingMore = false, error = null) }
             when (val r = fetch(1)) {
                 is ApiResult.Ok -> _state.update {
-                    it.copy(items = r.data.items, page = 1, total = r.data.total, loading = false, refreshing = false, error = null, initialized = true)
+                    it.copy(items = merge(emptyList(), r.data.items), page = 1, total = r.data.total, loading = false, refreshing = false, error = null, initialized = true)
                 }
                 is ApiResult.Err -> _state.update {
                     if (it.items.isEmpty()) it.copy(loading = false, refreshing = false, error = r.message, initialized = true)
@@ -56,7 +70,7 @@ abstract class PagedViewModel<T>(val pageSize: Int = 20) : ViewModel() {
             val next = s.page + 1
             when (val r = fetch(next)) {
                 is ApiResult.Ok -> _state.update {
-                    it.copy(items = it.items + r.data.items, page = next, total = r.data.total, loadingMore = false)
+                    it.copy(items = merge(it.items, r.data.items), page = next, total = r.data.total, loadingMore = false)
                 }
                 is ApiResult.Err -> { Graph.notify(r.message); _state.update { it.copy(loadingMore = false) } }
             }

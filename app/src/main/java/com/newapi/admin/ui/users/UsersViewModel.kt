@@ -33,6 +33,8 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
         viewModelScope.launch { service.groups().getOrNull()?.let { _groups.value = it } }
     }
 
+    override fun keyOf(item: AdminUser): Any = item.id
+
     override suspend fun fetch(page: Int): ApiResult<Paged<AdminUser>> {
         val k = _keyword.value.trim()
         if (k.isBlank()) return service.users(page, pageSize, sortBy = "id", sortOrder = "desc")

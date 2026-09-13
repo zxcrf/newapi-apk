@@ -90,6 +90,8 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
         )
     }
 
+    override fun keyOf(item: LogEntry): Any = item.id
+
     override suspend fun fetch(page: Int): ApiResult<Paged<LogEntry>> {
         if (page == 1) viewModelScope.launch { _stat.value = service.logStat(query()).getOrNull() }
         return service.logs(query(), page, pageSize)

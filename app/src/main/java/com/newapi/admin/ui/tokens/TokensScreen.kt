@@ -80,6 +80,8 @@ class TokensViewModel : PagedViewModel<ApiToken>(pageSize = 30) {
 
     init { refresh() }
 
+    override fun keyOf(item: ApiToken): Any = item.id
+
     override suspend fun fetch(page: Int): ApiResult<Paged<ApiToken>> {
         val k = _keyword.value.trim()
         return if (k.isBlank()) service.tokens(page, pageSize) else service.searchTokens(k, page, pageSize)

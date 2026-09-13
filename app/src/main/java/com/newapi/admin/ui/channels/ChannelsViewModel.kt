@@ -38,6 +38,8 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
         viewModelScope.launch { service.groups().getOrNull()?.let { g -> _groups.value = g } }
     }
 
+    override fun keyOf(item: Channel): Any = item.id
+
     override suspend fun fetch(page: Int): ApiResult<Paged<Channel>> {
         val f = _filter.value
         return if (f.keyword.isBlank()) {
