@@ -15,6 +15,7 @@ import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import androidx.activity.ComponentActivity
+import com.newapi.admin.ui.requestHighestRefreshRate
 
 /**
  * Hosts the GitHub authorisation page in a WebView and intercepts the redirect back to the site's
@@ -27,6 +28,7 @@ class OAuthWebActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestHighestRefreshRate()
         val authorizeUrl = intent.getStringExtra(EXTRA_URL) ?: run { finish(); return }
         val siteHost = intent.getStringExtra(EXTRA_SITE_HOST).orEmpty()
 

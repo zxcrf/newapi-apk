@@ -2,7 +2,14 @@
 
 package com.newapi.admin.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,8 +33,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,12 +122,32 @@ private fun MainScaffold(snackbar: SnackbarHostState) {
     val destination = backStack?.destination
     val isTopLevel = topLevelDestinations.any { d -> destination?.hierarchy?.any { it.route == d.route } == true }
 
+    // Hide the bottom navigation while the user scrolls down through content and bring it back on the
+    // first upward scroll, so lists get the full screen height.
+    var barsVisible by remember { mutableStateOf(true) }
+    val scrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -4f) barsVisible = false else if (available.y > 4f) barsVisible = true
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(destination?.route) { barsVisible = true }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
+            // Screens draw their own top bars; applying the system-bar insets here as well would double the
+            // status-bar gap (the inner TopAppBar already pads for it).
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                if (!wide && isTopLevel) {
+                AnimatedVisibility(
+                    visible = !wide && isTopLevel && barsVisible,
+                    enter = slideInVertically(initialOffsetY = { it }) + expandVertically(expandFrom = Alignment.Top),
+                    exit = slideOutVertically(targetOffsetY = { it }) + shrinkVertically(shrinkTowards = Alignment.Top),
+                ) {
                     NavigationBar {
                         topLevelDestinations.forEach { d ->
                             val selected = destination?.hierarchy?.any { it.route == d.route } == true
@@ -128,7 +162,13 @@ private fun MainScaffold(snackbar: SnackbarHostState) {
                 }
             },
         ) { padding ->
-            Row(Modifier.fillMaxSize().padding(padding)) {
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .nestedScroll(scrollConnection),
+            ) {
                 if (wide) {
                     NavigationRail {
                         topLevelDestinations.forEach { d ->
