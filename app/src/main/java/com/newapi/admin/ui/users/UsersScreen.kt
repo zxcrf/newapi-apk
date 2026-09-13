@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCard
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +70,7 @@ import com.newapi.admin.ui.theme.StatusColors
 fun UsersScreen(vm: UsersViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val keyword by vm.keyword.collectAsStateWithLifecycle()
+    val mode by vm.mode.collectAsStateWithLifecycle()
     val groups by vm.groups.collectAsStateWithLifecycle()
     val me = Graph.store.current.user
     var quotaTarget by remember { mutableStateOf<AdminUser?>(null) }
@@ -90,7 +92,14 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
             emptyText = "没有找到用户",
             header = {
                 item {
-                    SearchField(value = keyword, onValueChange = vm::setKeyword, onSearch = vm::search, placeholder = "搜索用户名 / 昵称 / 邮箱", modifier = Modifier.padding(bottom = 8.dp))
+                    Column(Modifier.padding(bottom = 8.dp)) {
+                        SearchField(
+                            value = keyword, onValueChange = vm::setKeyword, onSearch = vm::search,
+                            placeholder = if (mode == UserSearchMode.REMARK) "按备注搜索（也匹配昵称 / 用户名）" else "搜索用户名 / 昵称 / 邮箱",
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        ChipRow(options = UserSearchMode.entries.map { it to it.label }, selected = mode, onSelect = vm::setMode)
+                    }
                 }
             },
         ) {
@@ -156,12 +165,14 @@ private fun UserCard(
                         if (user.isEnabled) OkChip("正常") else BadChip("已禁用")
                         StatusChip("分组 ${user.group}", StatusColors.neutral, StatusColors.neutralContainer)
                         if (isSelf) WarnChip("当前账号")
+                        if (!user.remark.isNullOrBlank()) StatusChip("备注 ${user.remark}", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f))
                     }
                 }
+                IconButton(onClick = onQuota) { Icon(Icons.Default.AddCard, contentDescription = "充值", tint = MaterialTheme.colorScheme.primary) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "操作") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("调整额度") }, onClick = { menu = false; onQuota() })
+                        DropdownMenuItem(text = { Text("充值 / 调整额度") }, onClick = { menu = false; onQuota() })
                         DropdownMenuItem(text = { Text("编辑资料") }, onClick = { menu = false; onEdit() })
                         if (canManage && !isSelf) {
                             DropdownMenuItem(text = { Text(if (user.isEnabled) "禁用" else "启用") }, onClick = { menu = false; onToggle() })
@@ -179,9 +190,9 @@ private fun UserCard(
                 KeyValue("请求", Format.number(user.request_count), Modifier.weight(1f))
                 KeyValue("最近登录", Format.relative(user.last_login_at ?: 0), Modifier.weight(1f))
             }
-            if (!user.email.isNullOrBlank() || !user.remark.isNullOrBlank()) {
+            if (!user.email.isNullOrBlank()) {
                 Spacer(Modifier.height(4.dp))
-                Text(listOfNotNull(user.email?.ifBlank { null }, user.remark?.ifBlank { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -199,7 +210,9 @@ private fun QuotaDialog(user: AdminUser, onDismiss: () -> Unit, onConfirm: (Stri
             Column {
                 Text("当前余额 ${Format.quota(user.quota)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                ChipRow(options = listOf("add" to "增加", "subtract" to "扣减", "override" to "覆盖"), selected = mode, onSelect = { mode = it })
+                ChipRow(options = listOf("add" to "充值", "subtract" to "扣减", "override" to "覆盖"), selected = mode, onSelect = { mode = it })
+                Spacer(Modifier.height(8.dp))
+                ChipRow(options = listOf("5", "10", "20", "50", "100").map { it to "$$it" }, selected = amount, onSelect = { amount = it })
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     amount, { amount = it.filter { c -> c.isDigit() || c == '.' } },

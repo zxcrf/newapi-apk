@@ -3,6 +3,17 @@
 package com.newapi.admin.ui.logs
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,7 +62,6 @@ import com.newapi.admin.data.model.LogEntry
 import com.newapi.admin.data.model.LogType
 import com.newapi.admin.ui.common.BadChip
 import com.newapi.admin.ui.common.ChipRow
-import com.newapi.admin.ui.common.DetailRow
 import com.newapi.admin.ui.common.InfoChip
 import com.newapi.admin.ui.common.OkChip
 import com.newapi.admin.ui.common.PagedList
@@ -151,11 +161,15 @@ private fun StatCell(label: String, value: String, modifier: Modifier = Modifier
 @Composable
 fun LogCard(log: LogEntry) {
     var expanded by remember(log.id) { mutableStateOf(false) }
+    val isUsage = log.type == LogType.CONSUME || log.type == LogType.ERROR
+    val isError = log.type == LogType.ERROR
     Card(
         modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (isError) BorderStroke(1.dp, StatusColors.bad.copy(alpha = 0.35f)) else null,
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            // ── header: type · model · time ────────────────────────────────────────────
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (log.type) {
                     LogType.CONSUME -> InfoChip("消费")
@@ -177,66 +191,178 @@ fun LogCard(log: LogEntry) {
                 )
                 Text(Format.timeShort(log.created_at), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (log.username.isNotBlank()) Meta("用户", log.username)
-                if (log.token_name.isNotBlank()) Meta("令牌", log.token_name)
-                if (log.channel > 0) Meta("渠道", "#${log.channel}" + (log.channel_name?.let { " $it" } ?: ""))
-                if (log.type == LogType.CONSUME || log.type == LogType.ERROR) {
-                    Meta("额度", Format.quota(log.quota), highlight = true)
-                    Meta("Tokens", "${Format.number(log.prompt_tokens)} → ${Format.number(log.completion_tokens)}")
-                    if (log.use_time > 0) Meta("耗时", "${log.use_time}s" + if (log.is_stream) " 流式" else "")
-                }
-                if (log.group.isNotBlank()) Meta("分组", log.group)
+
+            // ── who / where: colour-coded tags so the eye can find user, key and channel instantly ─
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (log.username.isNotBlank()) FieldTag(Icons.Default.Person, "用户", log.username, FieldColors.user)
+                if (log.token_name.isNotBlank()) FieldTag(Icons.Default.Key, "令牌", log.token_name, FieldColors.token)
+                if (log.channel > 0) FieldTag(Icons.Default.Dns, "渠道", "#${log.channel}" + (log.channel_name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""), FieldColors.channel)
+                if (log.group.isNotBlank()) FieldTag(Icons.Default.Group, "分组", log.group, FieldColors.group)
             }
-            if (expanded) {
+
+            // ── numbers ────────────────────────────────────────────────────────────────
+            if (isUsage) {
                 Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Metric("额度", Format.quota(log.quota), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, emphasis = true)
+                    Spacer(Modifier.width(16.dp))
+                    Metric("输入", Format.number(log.prompt_tokens))
+                    Spacer(Modifier.width(12.dp))
+                    Metric("输出", Format.number(log.completion_tokens))
+                    Spacer(Modifier.width(12.dp))
+                    Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", color = when {
+                        log.use_time <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+                        log.use_time > 60 -> StatusColors.bad
+                        log.use_time > 20 -> StatusColors.warn
+                        else -> MaterialTheme.colorScheme.onSurface
+                    })
+                    Spacer(Modifier.weight(1f))
+                    if (log.is_stream) StatusChip("流式", StatusColors.info, StatusColors.infoContainer)
+                }
+            } else if (log.content.isNotBlank() && !expanded) {
+                Spacer(Modifier.height(6.dp))
+                Text(log.content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+
+            // ── expanded details ───────────────────────────────────────────────────────
+            if (expanded) {
+                Spacer(Modifier.height(10.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(8.dp))
                 if (log.content.isNotBlank()) {
-                    Text(log.content, style = MaterialTheme.typography.bodySmall, fontFamily = if (log.type == LogType.ERROR) FontFamily.Monospace else FontFamily.Default)
-                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        color = if (isError) StatusColors.badContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            log.content,
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isError) StatusColors.bad else MaterialTheme.colorScheme.onSurface,
+                            fontFamily = if (isError) FontFamily.Monospace else FontFamily.Default,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
-                DetailRow("时间", Format.time(log.created_at))
-                DetailRow("日志 ID", log.id.toString())
-                DetailRow("请求 ID", log.request_id)
-                DetailRow("上游请求 ID", log.upstream_request_id)
-                DetailRow("IP", log.ip)
-                DetailRow("令牌 ID", if (log.token_id > 0) log.token_id.toString() else "")
-                DetailRow("用户 ID", if (log.user_id > 0) log.user_id.toString() else "")
-                if (log.other.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("附加信息", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(prettyOther(log.other), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                DetailSection("请求") {
+                    DetailLine("时间", Format.time(log.created_at))
+                    DetailLine("模型", log.model_name, FieldColors.model)
+                    DetailLine("用户", if (log.user_id > 0) "${log.username}  (ID ${log.user_id})" else log.username, FieldColors.user)
+                    DetailLine("令牌", if (log.token_id > 0) "${log.token_name}  (ID ${log.token_id})" else log.token_name, FieldColors.token)
+                    DetailLine("渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}" else "", FieldColors.channel)
+                    DetailLine("分组", log.group, FieldColors.group)
+                    DetailLine("来源 IP", log.ip, mono = true)
+                    DetailLine("请求 ID", log.request_id, mono = true)
+                    DetailLine("上游请求 ID", log.upstream_request_id, mono = true)
+                    DetailLine("日志 ID", log.id.toString(), mono = true)
+                }
+                if (isUsage) {
+                    DetailSection("计费") {
+                        DetailLine("额度", Format.quota(log.quota) + "  (${log.quota} 原始额度)", MaterialTheme.colorScheme.primary)
+                        DetailLine("输入 tokens", log.prompt_tokens.toString())
+                        DetailLine("输出 tokens", log.completion_tokens.toString())
+                        DetailLine("耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "")
+                    }
+                }
+                val extra = parseOther(log.other)
+                if (extra.isNotEmpty()) {
+                    DetailSection("附加信息") {
+                        extra.forEach { (k, v) -> DetailLine(otherLabel(k), v, mono = k !in prettyKeys) }
+                    }
                 }
             }
         }
+    }
+}
+
+/** Colours used consistently for the same kind of field across list rows and detail lines. */
+private object FieldColors {
+    val user = Color(0xFF7C3AED)
+    val token = Color(0xFF0F766E)
+    val channel = Color(0xFF2563EB)
+    val group = Color(0xFF6B7280)
+    val model = Color(0xFFB45309)
+}
+
+@Composable
+private fun FieldTag(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, color: Color) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.10f))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f))
+        Spacer(Modifier.width(4.dp))
+        Text(value, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun Meta(label: String, value: String, highlight: Boolean = false) {
-    Row {
-        Text("$label ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface, emphasis: Boolean = false) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            style = if (emphasis) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+            fontWeight = if (emphasis) FontWeight.Bold else FontWeight.Medium,
+            color = color,
         )
     }
 }
 
-/** Renders the `other` JSON blob as `key: value` lines, skipping noisy nested objects. */
-private fun prettyOther(other: String): String = try {
+@Composable
+private fun DetailSection(title: String, content: @Composable () -> Unit) {
+    Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+    content()
+}
+
+@Composable
+private fun DetailLine(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface, mono: Boolean = false) {
+    if (value.isBlank()) return
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(88.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            color = color,
+            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+            fontWeight = if (color != MaterialTheme.colorScheme.onSurface) FontWeight.Medium else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private val otherLabels = mapOf(
+    "model_ratio" to "模型倍率", "completion_ratio" to "补全倍率", "group_ratio" to "分组倍率", "model_price" to "模型单价",
+    "cache_ratio" to "缓存倍率", "cache_tokens" to "缓存 tokens", "cache_creation_tokens" to "缓存写入 tokens", "frt" to "首字延迟 (ms)",
+    "upstream_model_name" to "上游模型", "is_model_mapped" to "模型重定向", "reasoning_effort" to "推理强度", "billing_mode" to "计费模式",
+    "request_path" to "请求路径", "text_input" to "文本输入", "text_output" to "文本输出", "image" to "图片", "audio" to "音频",
+    "web_search" to "联网搜索", "user_group_ratio" to "用户分组倍率", "admin_info" to "管理信息", "stream_status" to "流状态",
+    "login_method" to "登录方式", "user_agent" to "User-Agent", "op" to "操作", "audit_info" to "审计", "reason" to "原因",
+)
+private val prettyKeys = otherLabels.keys
+private fun otherLabel(key: String): String = otherLabels[key] ?: key
+
+/** Flattens the `other` JSON blob into label/value pairs, expanding one level of nested objects. */
+private fun parseOther(other: String): List<Pair<String, String>> = try {
     val obj = com.newapi.admin.data.AppJson.parseToJsonElement(other) as? kotlinx.serialization.json.JsonObject
-    obj?.entries?.joinToString("\n") { (k, v) ->
-        val text = when (v) {
-            is kotlinx.serialization.json.JsonPrimitive -> v.content
-            else -> v.toString().take(200)
+    val out = mutableListOf<Pair<String, String>>()
+    obj?.entries?.forEach { (k, v) ->
+        when (v) {
+            is kotlinx.serialization.json.JsonPrimitive -> out += k to v.content
+            is kotlinx.serialization.json.JsonObject -> v.entries.forEach { (ck, cv) ->
+                out += "$k.$ck" to (if (cv is kotlinx.serialization.json.JsonPrimitive) cv.content else cv.toString().take(160))
+            }
+            else -> out += k to v.toString().take(160)
         }
-        "$k: $text"
-    } ?: other
+    }
+    out
 } catch (e: Exception) {
-    other
+    if (other.isBlank()) emptyList() else listOf("raw" to other)
 }
