@@ -322,64 +322,20 @@ fun LogCard(log: LogEntry) {
                 if (log.group.isNotBlank()) FieldTag(Icons.Default.Group, "分组", log.group, FieldColors.group)
             }
 
-            // ── numbers: timing panel + tokens panel, then billing line ─────────────────
+            // ── numbers: one compact row of small labelled metrics (wraps only when it must) ──
             if (isUsage) {
                 val extra = remember(log.id) { LogExtra.from(log) }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // timing
-                    Panel(Modifier.weight(1.15f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                if (log.is_stream) {
-                                    TimingLine("首字", extra.frtSeconds, frtColor(extra.frtSeconds))
-                                }
-                                TimingLine("耗时", log.use_time.toDouble(), durationColor(log.use_time))
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(if (log.is_stream) "流式" else "非流", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = if (log.is_stream) StatusColors.info else MaterialTheme.colorScheme.onSurfaceVariant)
-                                val tps = extra.tokensPerSecond(log)
-                                Text(if (tps != null) "${tps.toInt()} t/s" else "—", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    // tokens
-                    Panel(Modifier.weight(1f)) {
-                        Column {
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Text(groupDigits(log.prompt_tokens), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-                                Text("  /  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(groupDigits(log.completion_tokens), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-                            }
-                            Text(
-                                buildString {
-                                    if (extra.cacheRead > 0) append("缓存↓ ").append(groupDigits(extra.cacheRead))
-                                    if (extra.cacheWrite > 0) { if (isNotEmpty()) append("   "); append("↑ ").append(groupDigits(extra.cacheWrite)) }
-                                    if (isEmpty()) append("输入 / 输出")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (extra.cacheRead > 0 || extra.cacheWrite > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        Format.quota(log.quota),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        extra.billingSummary(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Metric("额度", Format.quota(log.quota), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, emphasis = true)
+                    Metric("输入", groupDigits(log.prompt_tokens))
+                    Metric("输出", groupDigits(log.completion_tokens))
+                    if (extra.cacheRead > 0) Metric("缓存读", groupDigits(extra.cacheRead), color = StatusColors.ok)
+                    if (extra.cacheWrite > 0) Metric("缓存写", groupDigits(extra.cacheWrite), color = StatusColors.ok)
+                    if (log.is_stream && extra.frtSeconds > 0) Metric("首字", fmtSeconds(extra.frtSeconds), color = frtColor(extra.frtSeconds))
+                    Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", color = durationColor(log.use_time))
+                    extra.tokensPerSecond(log)?.let { Metric("速度", "${it.toInt()} t/s") }
+                    if (log.is_stream) Metric("模式", "流式", color = StatusColors.info)
                 }
             } else if (log.content.isNotBlank() && !expanded) {
                 Spacer(Modifier.height(6.dp))
@@ -544,28 +500,21 @@ private fun durationColor(seconds: Long): Color = when {
 }
 
 @Composable
-private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(
-        modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-    ) { content() }
-}
-
-@Composable
-private fun TimingLine(label: String, seconds: Double, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
-        Spacer(Modifier.width(6.dp))
+private fun Metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface, emphasis: Boolean = false) {
+    Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(6.dp))
         Text(
-            if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${seconds.toLong()}s",
-            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = color,
+            value,
+            style = if (emphasis) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+            fontWeight = if (emphasis) FontWeight.Bold else FontWeight.Medium,
+            color = color,
+            maxLines = 1,
         )
     }
 }
+
+private fun fmtSeconds(seconds: Double): String =
+    if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${seconds.toLong()}s"
 
 /** Colours used consistently for the same kind of field across list rows and detail lines. */
 private object FieldColors {
