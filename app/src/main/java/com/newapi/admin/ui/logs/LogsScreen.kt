@@ -330,18 +330,16 @@ fun LogCard(log: LogEntry) {
             if (isUsage) {
                 val extra = remember(log.id) { LogExtra.from(log) }
                 Spacer(Modifier.height(6.dp))
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Metric("额度", Format.quota(log.quota), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Metric("输入", groupDigits(log.prompt_tokens))
-                    Metric("输出", groupDigits(log.completion_tokens))
-                    if (extra.cacheRead > 0) Metric("缓存读", groupDigits(extra.cacheRead), color = StatusColors.ok)
-                    if (extra.cacheWrite > 0) Metric("缓存写", groupDigits(extra.cacheWrite), color = StatusColors.ok)
-                    if (log.prompt_tokens > 0) {
-                        val ratio = extra.cacheRead * 100.0 / log.prompt_tokens
-                        Metric("缓存率", String.format(java.util.Locale.US, if (ratio >= 10) "%.0f%%" else "%.1f%%", ratio), color = if (ratio > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (log.is_stream && extra.frtSeconds > 0) Metric("首字", fmtSeconds(extra.frtSeconds), color = frtColor(extra.frtSeconds))
-                    Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", color = durationColor(log.use_time))
+                // Fixed seven-column row so the metrics can never wrap; large token counts are abbreviated.
+                val cacheRatio = if (log.prompt_tokens > 0) extra.cacheRead * 100.0 / log.prompt_tokens else 0.0
+                Row(Modifier.fillMaxWidth()) {
+                    Metric("额度", Format.quota(log.quota), Modifier.weight(1.25f), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Metric("输入", compactTokens(log.prompt_tokens), Modifier.weight(1f))
+                    Metric("输出", compactTokens(log.completion_tokens), Modifier.weight(1f))
+                    Metric("缓存读", if (extra.cacheRead > 0) compactTokens(extra.cacheRead) else "—", Modifier.weight(1f), color = if (extra.cacheRead > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Metric("缓存率", if (log.prompt_tokens > 0) String.format(java.util.Locale.US, if (cacheRatio >= 10 || cacheRatio == 0.0) "%.0f%%" else "%.1f%%", cacheRatio) else "—", Modifier.weight(1f), color = if (cacheRatio > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Metric("首字", if (log.is_stream && extra.frtSeconds > 0) fmtSeconds(extra.frtSeconds) else "—", Modifier.weight(0.85f), color = if (log.is_stream && extra.frtSeconds > 0) frtColor(extra.frtSeconds) else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", Modifier.weight(0.85f), color = durationColor(log.use_time))
                 }
             } else if (log.content.isNotBlank() && !expanded) {
                 Spacer(Modifier.height(6.dp))
@@ -507,11 +505,19 @@ private fun durationColor(seconds: Long): Color = when {
 }
 
 @Composable
-private fun Metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = color, maxLines = 1)
+private fun Metric(label: String, value: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
     }
+}
+
+/** 3,705 · 18.8K · 188K · 1.2M — keeps every token figure at most five characters wide. */
+private fun compactTokens(n: Long): String = when {
+    n < 10_000 -> String.format(java.util.Locale.US, "%,d", n)
+    n < 100_000 -> String.format(java.util.Locale.US, "%.1fK", n / 1000.0)
+    n < 1_000_000 -> String.format(java.util.Locale.US, "%.0fK", n / 1000.0)
+    else -> String.format(java.util.Locale.US, "%.2fM", n / 1_000_000.0)
 }
 
 private fun fmtSeconds(seconds: Double): String =
