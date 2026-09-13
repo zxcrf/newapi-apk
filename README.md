@@ -22,8 +22,11 @@
 
 ```bash
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleRelease      # 未配置签名时使用 debug key 签名，可直接安装
+./gradlew assembleRelease      # 未配置正式签名时使用仓库内的开发密钥签名，可直接安装并覆盖升级
 ```
+
+> 仓库内 `app/keystore/dev-signing.jks` 是一把公开的开发签名密钥，只用于保证每次 CI 构建的 APK 签名一致、
+> 能互相覆盖安装。如果你会长期使用本应用，建议改用下方的私有签名并重新安装一次。
 
 GitHub Actions（`.github/workflows/android.yml`）在每次推送时构建 debug 与 release APK 并作为构建产物上传；
 推送 `v*` 标签会自动创建 Release 并附带 APK。

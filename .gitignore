@@ -12,4 +12,5 @@
 *.aab
 keystore.properties
 *.jks
+!app/keystore/dev-signing.jks
 *.keystore

@@ -19,6 +19,12 @@ val releaseKeyAlias: String? = System.getenv("NEWAPI_KEY_ALIAS") ?: keystoreProp
 val releaseKeyPassword: String? = System.getenv("NEWAPI_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
 val hasReleaseKeystore = !releaseStoreFile.isNullOrBlank() && File(releaseStoreFile).exists()
 
+// Fallback: a committed development key so every CI build carries the SAME signature and APKs can be
+// installed over each other. (The auto-generated debug key differs on every CI runner, which makes
+// updates fail with a signature mismatch.) Configure a real keystore via secrets for production use.
+val devKeystore = project.file("keystore/dev-signing.jks")
+val devKeystorePassword = "newapi-admin-dev"
+
 android {
     namespace = "com.newapi.admin"
     compileSdk = 35
@@ -27,12 +33,18 @@ android {
         applicationId = "com.newapi.admin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         vectorDrawables { useSupportLibrary = true }
     }
 
     signingConfigs {
+        create("dev") {
+            storeFile = devKeystore
+            storePassword = devKeystorePassword
+            keyAlias = "newapi-admin"
+            keyPassword = devKeystorePassword
+        }
         if (hasReleaseKeystore) {
             create("release") {
                 storeFile = file(releaseStoreFile!!)
@@ -47,13 +59,14 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("dev")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Fall back to the debug key so the release APK stays installable when no keystore is configured.
-            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            // Fall back to the committed dev key so the release APK stays installable and updatable when no keystore is configured.
+            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("dev")
         }
     }
 
