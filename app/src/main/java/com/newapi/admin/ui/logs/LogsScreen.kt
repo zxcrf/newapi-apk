@@ -310,6 +310,10 @@ fun LogCard(log: LogEntry) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (isUsage) {
+                    if (log.is_stream) StatusChip("流式", StatusColors.info, StatusColors.infoContainer) else StatusChip("非流", StatusColors.neutral, StatusColors.neutralContainer)
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(Format.timeShort(log.created_at), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
@@ -327,15 +331,17 @@ fun LogCard(log: LogEntry) {
                 val extra = remember(log.id) { LogExtra.from(log) }
                 Spacer(Modifier.height(6.dp))
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Metric("额度", Format.quota(log.quota), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, emphasis = true)
+                    Metric("额度", Format.quota(log.quota), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Metric("输入", groupDigits(log.prompt_tokens))
                     Metric("输出", groupDigits(log.completion_tokens))
                     if (extra.cacheRead > 0) Metric("缓存读", groupDigits(extra.cacheRead), color = StatusColors.ok)
                     if (extra.cacheWrite > 0) Metric("缓存写", groupDigits(extra.cacheWrite), color = StatusColors.ok)
+                    if (log.prompt_tokens > 0) {
+                        val ratio = extra.cacheRead * 100.0 / log.prompt_tokens
+                        Metric("缓存率", String.format(java.util.Locale.US, if (ratio >= 10) "%.0f%%" else "%.1f%%", ratio), color = if (ratio > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (log.is_stream && extra.frtSeconds > 0) Metric("首字", fmtSeconds(extra.frtSeconds), color = frtColor(extra.frtSeconds))
                     Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", color = durationColor(log.use_time))
-                    extra.tokensPerSecond(log)?.let { Metric("速度", "${it.toInt()} t/s") }
-                    if (log.is_stream) Metric("模式", "流式", color = StatusColors.info)
                 }
             } else if (log.content.isNotBlank() && !expanded) {
                 Spacer(Modifier.height(6.dp))
@@ -393,6 +399,7 @@ fun LogCard(log: LogEntry) {
                         DetailLine("缓存创建", if (extra.cacheWrite > 0) groupDigits(extra.cacheWrite) + (if (extra.cacheWrite5m > 0 || extra.cacheWrite1h > 0) "（5m ${groupDigits(extra.cacheWrite5m)} · 1h ${groupDigits(extra.cacheWrite1h)}）" else "") else "", StatusColors.ok)
                         DetailLine("首字延迟", if (extra.frtSeconds > 0) String.format(java.util.Locale.US, "%.2f s", extra.frtSeconds) else "", frtColor(extra.frtSeconds))
                         DetailLine("总耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "", durationColor(log.use_time))
+                        DetailLine("缓存命中率", if (log.prompt_tokens > 0) String.format(java.util.Locale.US, "%.1f%%", extra.cacheRead * 100.0 / log.prompt_tokens) else "", StatusColors.ok)
                         DetailLine("生成速度", extra.tokensPerSecond(log)?.let { String.format(java.util.Locale.US, "%.1f tokens/s", it) } ?: "")
                         DetailLine("上游模型", if (extra.isMapped) extra.upstreamModel else "", FieldColors.model)
                         DetailLine("流结束", extra.streamEnd)
@@ -500,16 +507,10 @@ private fun durationColor(seconds: Long): Color = when {
 }
 
 @Composable
-private fun Metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface, emphasis: Boolean = false) {
+private fun Metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            value,
-            style = if (emphasis) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-            fontWeight = if (emphasis) FontWeight.Bold else FontWeight.Medium,
-            color = color,
-            maxLines = 1,
-        )
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = color, maxLines = 1)
     }
 }
 
