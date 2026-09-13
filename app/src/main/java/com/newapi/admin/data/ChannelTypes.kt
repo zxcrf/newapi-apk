@@ -1,0 +1,81 @@
+package com.newapi.admin.data
+
+/** Channel type ids and display names, copied from new-api `constant/channel.go`. */
+object ChannelTypes {
+    val names: Map<Int, String> = linkedMapOf(
+        1 to "OpenAI",
+        2 to "Midjourney",
+        3 to "Azure",
+        4 to "Ollama",
+        5 to "MidjourneyPlus",
+        6 to "OpenAIMax",
+        7 to "OhMyGPT",
+        8 to "Custom",
+        9 to "AILS",
+        10 to "AIProxy",
+        11 to "PaLM",
+        12 to "API2GPT",
+        13 to "AIGC2D",
+        14 to "Anthropic",
+        15 to "Baidu",
+        16 to "Zhipu",
+        17 to "Ali",
+        18 to "Xunfei",
+        19 to "360",
+        20 to "OpenRouter",
+        21 to "AIProxyLibrary",
+        22 to "FastGPT",
+        23 to "Tencent",
+        24 to "Gemini",
+        25 to "Moonshot",
+        26 to "ZhipuV4",
+        27 to "Perplexity",
+        31 to "LingYiWanWu",
+        33 to "AWS",
+        34 to "Cohere",
+        35 to "MiniMax",
+        36 to "SunoAPI",
+        37 to "Dify",
+        38 to "Jina",
+        39 to "Cloudflare",
+        40 to "SiliconFlow",
+        41 to "VertexAI",
+        42 to "Mistral",
+        43 to "DeepSeek",
+        44 to "MokaAI",
+        45 to "VolcEngine",
+        46 to "BaiduV2",
+        47 to "Xinference",
+        48 to "xAI",
+        49 to "Coze",
+        50 to "Kling",
+        51 to "Jimeng",
+        52 to "Vidu",
+        53 to "Submodel",
+        54 to "DoubaoVideo",
+        55 to "Sora",
+        56 to "Replicate",
+        57 to "ChatGPT Subscription (Codex)",
+        58 to "Advanced Custom",
+        59 to "Sub2API",
+        60 to "New API",
+    )
+
+    /** Frequently used providers listed first when creating a channel. */
+    val popular: List<Int> = listOf(1, 14, 24, 41, 43, 20, 3, 8, 60, 45, 17, 16, 25, 48, 42, 40, 4, 33)
+
+    fun name(type: Int): String = names[type] ?: "Unknown($type)"
+
+    val defaultBaseUrl: Map<Int, String> = mapOf(
+        1 to "https://api.openai.com",
+        14 to "https://api.anthropic.com",
+        20 to "https://openrouter.ai/api",
+        43 to "https://api.deepseek.com",
+        48 to "https://api.x.ai",
+        42 to "https://api.mistral.ai",
+        40 to "https://api.siliconflow.cn",
+        25 to "https://api.moonshot.cn",
+        17 to "https://dashscope.aliyuncs.com",
+        45 to "https://ark.cn-beijing.volces.com",
+    )
+}

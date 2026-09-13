@@ -1,0 +1,181 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.newapi.admin.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.newapi.admin.Graph
+import com.newapi.admin.ui.channels.ChannelEditScreen
+import com.newapi.admin.ui.channels.ChannelsScreen
+import com.newapi.admin.ui.dashboard.DashboardScreen
+import com.newapi.admin.ui.login.LoginScreen
+import com.newapi.admin.ui.logs.LogsScreen
+import com.newapi.admin.ui.more.MoreScreen
+import com.newapi.admin.ui.options.OptionsScreen
+import com.newapi.admin.ui.pricing.PricingScreen
+import com.newapi.admin.ui.redemptions.RedemptionsScreen
+import com.newapi.admin.ui.tokens.TokensScreen
+import com.newapi.admin.ui.users.UsersScreen
+
+object Routes {
+    const val DASHBOARD = "dashboard"
+    const val CHANNELS = "channels"
+    const val LOGS = "logs"
+    const val USERS = "users"
+    const val MORE = "more"
+    const val TOKENS = "tokens"
+    const val REDEMPTIONS = "redemptions"
+    const val PRICING = "pricing"
+    const val OPTIONS = "options"
+    const val CHANNEL_EDIT = "channel_edit/{id}"
+    fun channelEdit(id: Int) = "channel_edit/$id"
+}
+
+data class TopLevel(val route: String, val label: String, val icon: ImageVector)
+
+val topLevelDestinations = listOf(
+    TopLevel(Routes.DASHBOARD, "概览", Icons.Default.Dashboard),
+    TopLevel(Routes.CHANNELS, "渠道", Icons.Default.Dns),
+    TopLevel(Routes.LOGS, "日志", Icons.Default.ReceiptLong),
+    TopLevel(Routes.USERS, "用户", Icons.Default.People),
+    TopLevel(Routes.MORE, "更多", Icons.Default.MoreHoriz),
+)
+
+@Composable
+fun AppRoot() {
+    val auth by Graph.store.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        Graph.messages.collect { snackbar.showSnackbar(it) }
+    }
+    LaunchedEffect(Unit) {
+        Graph.client.sessionLost.collect { reason ->
+            Graph.store.clearSession()
+            Graph.notify(reason)
+        }
+    }
+
+    if (!auth.isLoggedIn) {
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+            Box(Modifier.padding(padding)) { LoginScreen() }
+        }
+    } else {
+        MainScaffold(snackbar)
+    }
+}
+
+@Composable
+private fun MainScaffold(snackbar: SnackbarHostState) {
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val destination = backStack?.destination
+    val isTopLevel = topLevelDestinations.any { d -> destination?.hierarchy?.any { it.route == d.route } == true }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 720.dp
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (!wide && isTopLevel) {
+                    NavigationBar {
+                        topLevelDestinations.forEach { d ->
+                            val selected = destination?.hierarchy?.any { it.route == d.route } == true
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(nav, d.route) },
+                                icon = { Icon(d.icon, contentDescription = d.label) },
+                                label = { Text(d.label) },
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                if (wide) {
+                    NavigationRail {
+                        topLevelDestinations.forEach { d ->
+                            val selected = destination?.hierarchy?.any { it.route == d.route } == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(nav, d.route) },
+                                icon = { Icon(d.icon, contentDescription = d.label) },
+                                label = { Text(d.label) },
+                            )
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxSize()) { AppNavHost(nav) }
+            }
+        }
+    }
+}
+
+private fun navigateTopLevel(nav: NavHostController, route: String) {
+    nav.navigate(route) {
+        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+@Composable
+private fun AppNavHost(nav: NavHostController) {
+    NavHost(navController = nav, startDestination = Routes.DASHBOARD) {
+        composable(Routes.DASHBOARD) { DashboardScreen(onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) }, onOpenLogs = { navigateTopLevel(nav, Routes.LOGS) }) }
+        composable(Routes.CHANNELS) { ChannelsScreen(onEdit = { id -> nav.navigate(Routes.channelEdit(id)) }) }
+        composable(
+            Routes.CHANNEL_EDIT,
+            arguments = listOf(navArgument("id") { type = NavType.IntType }),
+        ) { entry ->
+            val id = entry.arguments?.getInt("id") ?: 0
+            ChannelEditScreen(channelId = id, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.LOGS) { LogsScreen() }
+        composable(Routes.USERS) { UsersScreen() }
+        composable(Routes.MORE) {
+            MoreScreen(onNavigate = { route -> nav.navigate(route) })
+        }
+        composable(Routes.TOKENS) { TokensScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.REDEMPTIONS) { RedemptionsScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.PRICING) { PricingScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.OPTIONS) { OptionsScreen(onBack = { nav.popBackStack() }) }
+    }
+}

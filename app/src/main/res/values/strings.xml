@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">New API 管理</string>
+    <string name="oauth_title">GitHub 登录</string>
+</resources>

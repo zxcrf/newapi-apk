@@ -1,0 +1,123 @@
+package com.newapi.admin.ui.channels
+
+import androidx.lifecycle.viewModelScope
+import com.newapi.admin.Graph
+import com.newapi.admin.data.api.ApiResult
+import com.newapi.admin.data.model.Channel
+import com.newapi.admin.data.model.ChannelStatus
+import com.newapi.admin.data.model.Paged
+import com.newapi.admin.ui.common.PagedViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ChannelFilter(
+    val keyword: String = "",
+    /** "" all, "enabled", "disabled" */
+    val status: String = "",
+    val type: Int? = null,
+    val group: String = "",
+    val sortBy: String = "priority",
+    val sortOrder: String = "desc",
+)
+
+data class ChannelTestState(val channelId: Int, val running: Boolean, val ok: Boolean? = null, val message: String = "", val seconds: Double = 0.0)
+
+class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
+    private val service = Graph.service
+    private val _filter = MutableStateFlow(ChannelFilter())
+    val filter: StateFlow<ChannelFilter> = _filter
+    private val _tests = MutableStateFlow<Map<Int, ChannelTestState>>(emptyMap())
+    val tests: StateFlow<Map<Int, ChannelTestState>> = _tests
+    private val _groups = MutableStateFlow<List<String>>(emptyList())
+    val groups: StateFlow<List<String>> = _groups
+
+    init {
+        refresh()
+        viewModelScope.launch { service.groups().getOrNull()?.let { g -> _groups.value = g } }
+    }
+
+    override suspend fun fetch(page: Int): ApiResult<Paged<Channel>> {
+        val f = _filter.value
+        return if (f.keyword.isBlank()) {
+            service.channels(page, pageSize, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null }, sortBy = f.sortBy, sortOrder = f.sortOrder)
+        } else {
+            service.searchChannels(f.keyword, page, pageSize, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null })
+        }
+    }
+
+    fun setKeyword(v: String) = _filter.update { it.copy(keyword = v) }
+    fun setStatus(v: String) { _filter.update { it.copy(status = v) }; refresh() }
+    fun setType(v: Int?) { _filter.update { it.copy(type = v) }; refresh() }
+    fun setGroup(v: String) { _filter.update { it.copy(group = v) }; refresh() }
+    fun setSort(by: String, order: String) { _filter.update { it.copy(sortBy = by, sortOrder = order) }; refresh() }
+    fun search() = refresh()
+
+    fun toggleStatus(c: Channel) {
+        val target = if (c.status == ChannelStatus.ENABLED) ChannelStatus.MANUAL_DISABLED else ChannelStatus.ENABLED
+        viewModelScope.launch {
+            when (val r = service.updateChannelStatus(c.id, target)) {
+                is ApiResult.Ok -> replaceItem({ it.id == c.id }) { it.copy(status = target) }
+                is ApiResult.Err -> Graph.notify(r.message)
+            }
+        }
+    }
+
+    fun test(c: Channel, model: String? = null) {
+        viewModelScope.launch {
+            _tests.update { it + (c.id to ChannelTestState(c.id, running = true)) }
+            val r = service.testChannel(c.id, model)
+            val st = when (r) {
+                is ApiResult.Ok -> ChannelTestState(c.id, false, r.data.success, r.data.message, r.data.timeSeconds)
+                is ApiResult.Err -> ChannelTestState(c.id, false, false, r.message)
+            }
+            _tests.update { it + (c.id to st) }
+            if (st.ok == true) {
+                replaceItem({ it.id == c.id }) { it.copy(response_time = (st.seconds * 1000).toLong(), test_time = System.currentTimeMillis() / 1000) }
+                Graph.notify("测试成功：${c.name} ${String.format(java.util.Locale.US, "%.2f", st.seconds)}s")
+            } else {
+                Graph.notify("测试失败：${st.message.ifBlank { "未知错误" }}")
+            }
+        }
+    }
+
+    fun updateBalance(c: Channel) {
+        viewModelScope.launch {
+            when (val r = service.updateChannelBalance(c.id)) {
+                is ApiResult.Ok -> {
+                    replaceItem({ it.id == c.id }) { it.copy(balance = r.data, balance_updated_time = System.currentTimeMillis() / 1000) }
+                    Graph.notify("余额已更新：${com.newapi.admin.data.Format.usd(r.data)}")
+                }
+                is ApiResult.Err -> Graph.notify(r.message)
+            }
+        }
+    }
+
+    fun delete(c: Channel) {
+        viewModelScope.launch {
+            when (val r = service.deleteChannel(c.id)) {
+                is ApiResult.Ok -> { removeItem { it.id == c.id }; Graph.notify("已删除渠道 ${c.name}") }
+                is ApiResult.Err -> Graph.notify(r.message)
+            }
+        }
+    }
+
+    fun copy(c: Channel) {
+        viewModelScope.launch {
+            when (val r = service.copyChannel(c.id)) {
+                is ApiResult.Ok -> { Graph.notify("已复制为新渠道 #${r.data}"); refresh(silent = true) }
+                is ApiResult.Err -> Graph.notify(r.message)
+            }
+        }
+    }
+
+    fun deleteDisabled() {
+        viewModelScope.launch {
+            when (val r = service.deleteDisabledChannels()) {
+                is ApiResult.Ok -> { Graph.notify("已删除 ${r.data} 个禁用渠道"); refresh(silent = true) }
+                is ApiResult.Err -> Graph.notify(r.message)
+            }
+        }
+    }
+}
