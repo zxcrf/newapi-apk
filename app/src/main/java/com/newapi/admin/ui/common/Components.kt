@@ -148,7 +148,7 @@ fun SearchField(
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
-        placeholder = { Text(placeholder) },
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
         trailingIcon = {
             if (value.isNotEmpty()) IconButton(onClick = { onValueChange(""); onSearch() }) { Icon(Icons.Default.Close, contentDescription = "清空") }

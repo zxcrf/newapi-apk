@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class TimeRange(val label: String, val seconds: Long) {
-    HOUR("1小时", 3600), TODAY("今天", -1), DAYS7("7天", 7 * 86400), DAYS30("30天", 30 * 86400), ALL("全部", 0);
+    HOUR("1小时", 3600), TODAY("今天", -1), DAYS7("7天", 7 * 86400), DAYS30("30天", 30 * 86400), ALL("全部", 0), CUSTOM("自定义", -2);
 
     fun start(now: Long): Long = when (this) {
         TODAY -> {
@@ -24,13 +24,17 @@ enum class TimeRange(val label: String, val seconds: Long) {
             c.timeInMillis / 1000
         }
         ALL -> 0
+        CUSTOM -> 0
         else -> now - seconds
     }
 }
 
 data class LogFilter(
     val type: Int = 0,
-    val range: TimeRange = TimeRange.DAYS7,
+    val range: TimeRange = TimeRange.TODAY,
+    /** Epoch seconds, only used when range == CUSTOM. */
+    val customStart: Long = 0,
+    val customEnd: Long = 0,
     val username: String = "",
     val tokenName: String = "",
     val modelName: String = "",
@@ -39,6 +43,22 @@ data class LogFilter(
     val requestId: String = "",
 ) {
     val hasTextFilter: Boolean get() = listOf(username, tokenName, modelName, channel, group, requestId).any { it.isNotBlank() }
+
+    /** One-line description shown under the stats card. */
+    fun summary(): String {
+        val time = when (range) {
+            TimeRange.CUSTOM -> "${com.newapi.admin.data.Format.timeShort(customStart)} ~ ${com.newapi.admin.data.Format.timeShort(customEnd)}"
+            else -> range.label
+        }
+        val parts = mutableListOf(time, com.newapi.admin.data.model.LogType.label(type).let { if (type == 0) "全部类型" else it })
+        if (username.isNotBlank()) parts += "用户 $username"
+        if (tokenName.isNotBlank()) parts += "令牌 $tokenName"
+        if (modelName.isNotBlank()) parts += "模型 $modelName"
+        if (channel.isNotBlank()) parts += "渠道 #$channel"
+        if (group.isNotBlank()) parts += "分组 $group"
+        if (requestId.isNotBlank()) parts += "请求 $requestId"
+        return parts.joinToString(" · ")
+    }
 }
 
 class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
@@ -60,8 +80,12 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
             modelName = f.modelName.trim(),
             channel = f.channel.trim().toIntOrNull() ?: 0,
             group = f.group.trim(),
-            startTimestamp = f.range.start(now),
-            endTimestamp = if (f.range == TimeRange.ALL) 0 else now + 60,
+            startTimestamp = if (f.range == TimeRange.CUSTOM) f.customStart else f.range.start(now),
+            endTimestamp = when (f.range) {
+                TimeRange.ALL -> 0
+                TimeRange.CUSTOM -> f.customEnd
+                else -> now + 60
+            },
             requestId = f.requestId.trim(),
         )
     }
@@ -71,9 +95,17 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
         return service.logs(query(), page, pageSize)
     }
 
-    fun update(transform: (LogFilter) -> LogFilter) = _filter.update(transform)
-    fun apply() = refresh()
+    /** Draft edited inside the filter sheet; committed with [applyDraft]. */
+    private val _draft = MutableStateFlow(LogFilter())
+    val draft: StateFlow<LogFilter> = _draft
+
+    fun openDraft() { _draft.value = _filter.value }
+    fun editDraft(transform: (LogFilter) -> LogFilter) = _draft.update(transform)
+    fun applyDraft() {
+        val d = _draft.value
+        _filter.value = if (d.range == TimeRange.CUSTOM && (d.customStart <= 0 || d.customEnd <= 0)) d.copy(range = TimeRange.TODAY) else d
+        refresh()
+    }
+    fun resetDraft() { _draft.value = LogFilter() }
     fun setType(t: Int) { _filter.update { it.copy(type = t) }; refresh() }
-    fun setRange(r: TimeRange) { _filter.update { it.copy(range = r) }; refresh() }
-    fun clearText() { _filter.update { it.copy(username = "", tokenName = "", modelName = "", channel = "", group = "", requestId = "") }; refresh() }
 }

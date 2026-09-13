@@ -2,7 +2,23 @@
 
 package com.newapi.admin.ui.logs
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.newapi.admin.ui.common.SectionTitle
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
@@ -74,7 +90,10 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val stat by vm.stat.collectAsStateWithLifecycle()
-    var showFilters by remember { mutableStateOf(false) }
+    val draft by vm.draft.collectAsStateWithLifecycle()
+    var showSheet by remember { mutableStateOf(false) }
+    val isDefaultFilter = filter == LogFilter()
+    val openSheet = { vm.openDraft(); showSheet = true }
 
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
@@ -84,8 +103,8 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                 scrollBehavior = scrollBehavior,
                 title = { Text(if (state.total > 0) "日志 (${state.total})" else "日志") },
                 actions = {
-                    IconButton(onClick = { showFilters = !showFilters }) {
-                        Icon(Icons.Default.FilterList, contentDescription = "筛选", tint = if (filter.hasTextFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    IconButton(onClick = openSheet) {
+                        Icon(Icons.Default.FilterList, contentDescription = "筛选", tint = if (isDefaultFilter) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = { vm.refresh(silent = true) }) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
                 },
@@ -101,35 +120,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             header = {
                 item {
                     Column(Modifier.padding(bottom = 6.dp)) {
-                        ChipRow(options = LogType.filterOptions, selected = filter.type, onSelect = vm::setType)
-                        Spacer(Modifier.height(4.dp))
-                        ChipRow(options = TimeRange.entries.map { it to it.label }, selected = filter.range, onSelect = vm::setRange)
-                        AnimatedVisibility(visible = showFilters) {
-                            Column(Modifier.padding(top = 6.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(filter.username, { v -> vm.update { it.copy(username = v) } }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(filter.tokenName, { v -> vm.update { it.copy(tokenName = v) } }, label = { Text("令牌名") }, singleLine = true, modifier = Modifier.weight(1f))
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(filter.modelName, { v -> vm.update { it.copy(modelName = v) } }, label = { Text("模型") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(filter.channel, { v -> vm.update { it.copy(channel = v.filter { c -> c.isDigit() }) } }, label = { Text("渠道 ID") }, singleLine = true, modifier = Modifier.weight(1f))
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(filter.group, { v -> vm.update { it.copy(group = v) } }, label = { Text("分组") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(filter.requestId, { v -> vm.update { it.copy(requestId = v) } }, label = { Text("请求 ID") }, singleLine = true, modifier = Modifier.weight(1f))
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                                    TextButton(onClick = vm::clearText) { Text("清除") }
-                                    Spacer(Modifier.width(8.dp))
-                                    Button(onClick = { vm.apply(); showFilters = false }) { Text("应用筛选") }
-                                }
-                            }
-                        }
                         stat?.let { st ->
-                            Spacer(Modifier.height(6.dp))
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                                     StatCell("消费", Format.quota(st.quota), Modifier.weight(1f))
@@ -137,6 +128,22 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                                     StatCell("TPM", Format.number(st.tpm), Modifier.weight(1f))
                                 }
                             }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clickable(onClick = openSheet).padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                filter.summary(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isDefaultFilter) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("修改", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -148,6 +155,119 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             }
         }
     }
+
+    if (showSheet) {
+        LogFilterSheet(
+            draft = draft,
+            onEdit = vm::editDraft,
+            onReset = vm::resetDraft,
+            onApply = { vm.applyDraft(); showSheet = false },
+            onDismiss = { showSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun LogFilterSheet(
+    draft: LogFilter,
+    onEdit: ((LogFilter) -> LogFilter) -> Unit,
+    onReset: () -> Unit,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val zone = ZoneId.systemDefault()
+    var startDate by remember { mutableStateOf(if (draft.customStart > 0) Instant.ofEpochSecond(draft.customStart).atZone(zone).toLocalDate() else LocalDate.now()) }
+    var endDate by remember { mutableStateOf(if (draft.customEnd > 0) Instant.ofEpochSecond(draft.customEnd).atZone(zone).toLocalDate() else LocalDate.now()) }
+    var startTime by remember { mutableStateOf(if (draft.customStart > 0) Instant.ofEpochSecond(draft.customStart).atZone(zone).toLocalTime().format(hhmm) else "00:00") }
+    var endTime by remember { mutableStateOf(if (draft.customEnd > 0) Instant.ofEpochSecond(draft.customEnd).atZone(zone).toLocalTime().format(hhmm) else "23:59") }
+    var showDates by remember { mutableStateOf(false) }
+
+    fun commitCustom() {
+        val s = toEpoch(startDate, startTime, "00:00")
+        val e = toEpoch(endDate, endTime, "23:59")
+        onEdit { it.copy(customStart = minOf(s, e), customEnd = maxOf(s, e)) }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("筛选日志", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onReset) { Text("重置") }
+            }
+            SectionTitle("类型")
+            ChipRow(options = LogType.filterOptions, selected = draft.type, onSelect = { t -> onEdit { it.copy(type = t) } })
+            SectionTitle("时间范围")
+            ChipRow(options = TimeRange.entries.map { it to it.label }, selected = draft.range, onSelect = { r -> onEdit { it.copy(range = r) }; if (r == TimeRange.CUSTOM) commitCustom() })
+            if (draft.range == TimeRange.CUSTOM) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { showDates = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("${startDate.format(ymd)}  ~  ${endDate.format(ymd)}")
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(startTime, { v -> startTime = v.filter { c -> c.isDigit() || c == ':' }.take(5); commitCustom() }, label = { Text("开始时间 HH:mm") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(endTime, { v -> endTime = v.filter { c -> c.isDigit() || c == ':' }.take(5); commitCustom() }, label = { Text("结束时间 HH:mm") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Text(
+                    "${Format.time(toEpoch(startDate, startTime, "00:00"))}  →  ${Format.time(toEpoch(endDate, endTime, "23:59"))}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            SectionTitle("条件")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(draft.username, { v -> onEdit { it.copy(username = v) } }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(draft.tokenName, { v -> onEdit { it.copy(tokenName = v) } }, label = { Text("令牌名") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(draft.modelName, { v -> onEdit { it.copy(modelName = v) } }, label = { Text("模型") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(draft.channel, { v -> onEdit { it.copy(channel = v.filter { c -> c.isDigit() }) } }, label = { Text("渠道 ID") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(draft.group, { v -> onEdit { it.copy(group = v) } }, label = { Text("分组") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(draft.requestId, { v -> onEdit { it.copy(requestId = v) } }, label = { Text("请求 ID") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { if (draft.range == TimeRange.CUSTOM) commitCustom(); onApply() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("应用筛选") }
+        }
+    }
+
+    if (showDates) {
+        val pickerState = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            initialSelectedEndDateMillis = endDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDates = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    val s = pickerState.selectedStartDateMillis
+                    val e = pickerState.selectedEndDateMillis ?: s
+                    if (s != null && e != null) {
+                        startDate = Instant.ofEpochMilli(s).atZone(ZoneOffset.UTC).toLocalDate()
+                        endDate = Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate()
+                        commitCustom()
+                    }
+                    showDates = false
+                }) { Text("确定") }
+            },
+            dismissButton = { TextButton(onClick = { showDates = false }) { Text("取消") } },
+        ) {
+            DateRangePicker(state = pickerState, modifier = Modifier.weight(1f), showModeToggle = false)
+        }
+    }
+}
+
+private val hhmm: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val ymd: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+private fun toEpoch(date: LocalDate, time: String, fallback: String): Long {
+    val t = runCatching { LocalTime.parse(time, hhmm) }.getOrElse { LocalTime.parse(fallback, hhmm) }
+    return date.atTime(t).atZone(ZoneId.systemDefault()).toEpochSecond()
 }
 
 @Composable

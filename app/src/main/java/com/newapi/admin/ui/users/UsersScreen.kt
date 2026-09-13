@@ -95,7 +95,7 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
                     Column(Modifier.padding(bottom = 8.dp)) {
                         SearchField(
                             value = keyword, onValueChange = vm::setKeyword, onSearch = vm::search,
-                            placeholder = if (mode == UserSearchMode.REMARK) "按备注搜索（也匹配昵称 / 用户名）" else "搜索用户名 / 昵称 / 邮箱",
+                            placeholder = if (mode == UserSearchMode.REMARK) "搜索备注 / 昵称 / 用户名" else "搜索用户名 / 昵称 / 邮箱",
                         )
                         Spacer(Modifier.height(6.dp))
                         ChipRow(options = UserSearchMode.entries.map { it to it.label }, selected = mode, onSelect = vm::setMode)
