@@ -90,7 +90,7 @@ fun UserGroupOverridesSheet(user: AdminUser, onDismiss: () -> Unit) {
     var warnings by remember { mutableStateOf<List<MarginWarning>?>(null) }
     val drafts = remember { mutableStateListOf<OverrideDraft>() }
 
-    fun apply(d: UserGroupOverridesData) {
+    fun show(d: UserGroupOverridesData) {
         data = d
         drafts.clear()
         drafts.addAll(d.groups.map { it.draft() })
@@ -99,7 +99,7 @@ fun UserGroupOverridesSheet(user: AdminUser, onDismiss: () -> Unit) {
     suspend fun load() {
         error = null
         when (val r = Graph.service.userGroupOverrides(user.id)) {
-            is ApiResult.Ok -> apply(r.data)
+            is ApiResult.Ok -> show(r.data)
             is ApiResult.Err -> error = r.message
         }
     }
@@ -112,7 +112,7 @@ fun UserGroupOverridesSheet(user: AdminUser, onDismiss: () -> Unit) {
             saving = true
             when (val r = Graph.service.saveUserGroupOverrides(user.id, overrides, force)) {
                 is ApiResult.Ok -> {
-                    apply(r.data)
+                    show(r.data)
                     val w = r.data.margin_warnings.orEmpty()
                     if (w.isNotEmpty()) warnings = w else Graph.notify("已保存 ${user.username} 的分组设置")
                 }

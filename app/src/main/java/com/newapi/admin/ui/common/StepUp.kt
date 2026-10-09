@@ -117,7 +117,9 @@ fun StepUpHost() {
     val p = prompt ?: return
     var method by remember(p) { mutableStateOf(p.methods.first()) }
     var secret by remember(p) { mutableStateOf("") }
-    val submit = { if (secret.isNotBlank()) p.reply.complete(StepUp.Answer(method, secret)) }
+    fun submit() {
+        if (secret.isNotBlank()) p.reply.complete(StepUp.Answer(method, secret))
+    }
     AlertDialog(
         onDismissRequest = { p.reply.complete(null) },
         title = { Text("安全验证") },
