@@ -2,6 +2,7 @@
 
 package com.newapi.admin.ui.users
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,7 +77,11 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
     var quotaTarget by remember { mutableStateOf<AdminUser?>(null) }
     var editTarget by remember { mutableStateOf<AdminUser?>(null) }
     var deleteTarget by remember { mutableStateOf<AdminUser?>(null) }
+    var overridesTarget by remember { mutableStateOf<AdminUser?>(null) }
     var showCreate by remember { mutableStateOf(false) }
+    var showReserved by remember { mutableStateOf(false) }
+    // Disabled accounts the server seeds to hold names like "admin"; folded away so real users stay on top.
+    val (reserved, regular) = state.items.partition { it.isReservedPlaceholder }
 
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
@@ -103,7 +108,13 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
                 }
             },
         ) {
-            items(state.items, key = { it.id }) { u ->
+            if (reserved.isNotEmpty()) {
+                item(key = "reserved") {
+                    ReservedUsersCard(reserved, expanded = showReserved, onToggle = { showReserved = !showReserved })
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            items(regular, key = { it.id }) { u ->
                 UserCard(
                     user = u,
                     isSelf = me?.id == u.id,
@@ -111,6 +122,7 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
                     isRoot = me?.isRoot == true,
                     onQuota = { quotaTarget = u },
                     onEdit = { editTarget = u },
+                    onOverrides = { overridesTarget = u },
                     onToggle = { vm.toggleEnabled(u) },
                     onPromote = { vm.promote(u) },
                     onDemote = { vm.demote(u) },
@@ -126,7 +138,30 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
     deleteTarget?.let { u ->
         ConfirmDialog("删除用户", "确定删除用户「${u.username}」？其令牌与日志将一并失效。", onConfirm = { vm.delete(u); deleteTarget = null }, onDismiss = { deleteTarget = null }, confirmText = "删除", destructive = true)
     }
-    if (showCreate) CreateUserDialog(onDismiss = { showCreate = false }) { un, dn, pw -> vm.createUser(un, dn, pw); showCreate = false }
+    if (showCreate) CreateUserDialog(canCreateAdmin = me?.isRoot == true, onDismiss = { showCreate = false }) { un, dn, pw, role -> vm.createUser(un, dn, pw, role); showCreate = false }
+    overridesTarget?.let { u -> UserGroupOverridesSheet(u, onDismiss = { overridesTarget = null }) }
+}
+
+@Composable
+private fun ReservedUsersCard(users: List<AdminUser>, expanded: Boolean, onToggle: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text("保留用户名占位账号 · ${users.size} 个", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                "服务端为 admin、test、openai 等名字建的禁用账号，用于防止被注册（不区分大小写）。请勿启用或删除。" + if (expanded) "" else "  点击展开",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (expanded) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    users.forEach { u -> StatusChip("${u.username} #${u.id}", StatusColors.neutral, StatusColors.neutralContainer) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -137,6 +172,7 @@ private fun UserCard(
     isRoot: Boolean,
     onQuota: () -> Unit,
     onEdit: () -> Unit,
+    onOverrides: () -> Unit,
     onToggle: () -> Unit,
     onPromote: () -> Unit,
     onDemote: () -> Unit,
@@ -174,6 +210,7 @@ private fun UserCard(
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("充值 / 调整额度") }, onClick = { menu = false; onQuota() })
                         DropdownMenuItem(text = { Text("编辑资料") }, onClick = { menu = false; onEdit() })
+                        DropdownMenuItem(text = { Text("分组可见性 / 专属倍率") }, onClick = { menu = false; onOverrides() })
                         if (canManage && !isSelf) {
                             DropdownMenuItem(text = { Text(if (user.isEnabled) "禁用" else "启用") }, onClick = { menu = false; onToggle() })
                             if (isRoot && user.role < UserRole.ADMIN) DropdownMenuItem(text = { Text("提升为管理员") }, onClick = { menu = false; onPromote() })
@@ -245,7 +282,10 @@ private fun EditUserDialog(user: AdminUser, groups: List<String>, onDismiss: () 
                 if (groups.isNotEmpty()) ChipRow(options = groups.map { it to it }, selected = group, onSelect = { group = it })
                 OutlinedTextField(quotaUsd, { quotaUsd = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("余额 (USD)") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(remark, { remark = it }, label = { Text("备注") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it }, label = { Text("重置密码（留空不改）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    password, { password = it }, label = { Text("重置密码（留空不改）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    supportingText = { Text("重置密码需要安全验证") }, modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
         confirmButton = {
@@ -256,10 +296,11 @@ private fun EditUserDialog(user: AdminUser, groups: List<String>, onDismiss: () 
 }
 
 @Composable
-private fun CreateUserDialog(onDismiss: () -> Unit, onConfirm: (String, String, String) -> Unit) {
+private fun CreateUserDialog(canCreateAdmin: Boolean, onDismiss: () -> Unit, onConfirm: (String, String, String, Int) -> Unit) {
     var username by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(UserRole.COMMON) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建用户") },
@@ -267,10 +308,15 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(username, { username = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(displayName, { displayName = it }, label = { Text("显示名称（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it }, label = { Text("密码（至少 8 位）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it }, label = { Text("密码（8–128 位）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                if (canCreateAdmin) {
+                    ChipRow(options = listOf(UserRole.COMMON to "普通用户", UserRole.ADMIN to "管理员"), selected = role, onSelect = { role = it })
+                    if (role >= UserRole.ADMIN) Text("创建管理员需要安全验证", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("admin、test、openai 等保留名（不区分大小写）无法注册", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { Button(onClick = { onConfirm(username, displayName, password) }, enabled = username.isNotBlank() && password.length >= 8) { Text("创建") } },
+        confirmButton = { Button(onClick = { onConfirm(username, displayName, password, role) }, enabled = username.isNotBlank() && password.length in 8..128) { Text("创建") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

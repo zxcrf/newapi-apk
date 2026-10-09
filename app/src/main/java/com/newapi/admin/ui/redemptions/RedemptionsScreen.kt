@@ -108,7 +108,8 @@ class RedemptionsViewModel : PagedViewModel<Redemption>(pageSize = 30) {
         viewModelScope.launch {
             when (val res = service.setRedemptionStatus(r.id, target)) {
                 is ApiResult.Ok -> replaceItem({ it.id == r.id }) { it.copy(status = target) }
-                is ApiResult.Err -> Graph.notify(res.message)
+                // rc.41 re-validates the stored quota on every update, so zero-quota codes can no longer be toggled.
+                is ApiResult.Err -> Graph.notify(if (r.quota <= 0) "额度为 0 的旧兑换码无法启停（服务器要求额度 > 0），请删除后重新生成" else res.message)
             }
         }
     }
@@ -248,12 +249,12 @@ private fun CreateDialog(onDismiss: () -> Unit, onConfirm: (String, Double, Int,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("名称（≤20 字）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(quota, { quota = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("每个额度 (USD)") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(quota, { quota = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("每个额度 (USD)") }, supportingText = { Text("必须大于 0") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(count, { count = it.filter { ch -> ch.isDigit() } }, label = { Text("数量 (1-100)") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(days, { days = it.filter { ch -> ch.isDigit() } }, label = { Text("有效天数（0 = 永不过期）") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { Button(onClick = { onConfirm(name, q ?: 0.0, c ?: 1, days.toIntOrNull() ?: 0) }, enabled = name.isNotBlank() && q != null && c != null && c in 1..100) { Text("生成") } },
+        confirmButton = { Button(onClick = { onConfirm(name, q ?: 0.0, c ?: 1, days.toIntOrNull() ?: 0) }, enabled = name.isNotBlank() && q != null && Format.usdToQuota(q) > 0 && c != null && c in 1..100) { Text("生成") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

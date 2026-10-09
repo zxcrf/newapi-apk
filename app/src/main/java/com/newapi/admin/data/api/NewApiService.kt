@@ -3,19 +3,34 @@ package com.newapi.admin.data.api
 import com.newapi.admin.data.AppJson
 import com.newapi.admin.data.auth.AuthMode
 import com.newapi.admin.data.auth.SessionStore
+import com.newapi.admin.data.model.AccessTokenCatalog
+import com.newapi.admin.data.model.AccessTokenList
 import com.newapi.admin.data.model.AdminUser
+import com.newapi.admin.data.model.AnalyticsSummary
 import com.newapi.admin.data.model.ApiToken
+import com.newapi.admin.data.model.AuditLog
 import com.newapi.admin.data.model.AuthBundle
 import com.newapi.admin.data.model.Channel
+import com.newapi.admin.data.model.CreatedAccessToken
+import com.newapi.admin.data.model.GroupDetail
+import com.newapi.admin.data.model.GroupMonitorStatus
 import com.newapi.admin.data.model.LogEntry
 import com.newapi.admin.data.model.LogStat
+import com.newapi.admin.data.model.MarginWarning
 import com.newapi.admin.data.model.OptionItem
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.data.model.PricingModel
 import com.newapi.admin.data.model.QuotaDataItem
 import com.newapi.admin.data.model.Redemption
+import com.newapi.admin.data.model.SelfGroup
 import com.newapi.admin.data.model.SelfUser
 import com.newapi.admin.data.model.SystemStatus
+import com.newapi.admin.data.model.UpstreamRateDetail
+import com.newapi.admin.data.model.UpstreamRateSummary
+import com.newapi.admin.data.model.UserGroupOverride
+import com.newapi.admin.data.model.UserGroupOverridesData
+import com.newapi.admin.data.model.VerificationMethodOption
+import com.newapi.admin.data.model.VerificationRequirements
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
@@ -39,6 +54,10 @@ sealed class LoginOutcome {
 
 data class ChannelTestResult(val success: Boolean, val message: String, val timeSeconds: Double)
 
+data class PricingGroup(val name: String, val ratio: Double, val baseRatio: Double?, val description: String)
+
+data class PricingPage(val models: List<PricingModel>, val groups: List<PricingGroup>)
+
 /** All dashboard endpoints used by the app, grouped by feature. */
 class NewApiService(val client: ApiClient, private val store: SessionStore) {
 
@@ -56,8 +75,8 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
     }
 
     suspend fun login(baseUrl: String, username: String, password: String): LoginOutcome {
-        val body = buildJsonObject { put("username", username); put("password", password) }
         val raw = try {
+            val body = client.withPassword(mapOf("username" to JsonPrimitive(username)), password, baseUrl)
             client.executeRaw("POST", "/api/user/login", body = body, auth = false, base = baseUrl)
         } catch (e: Exception) {
             return LoginOutcome.Failure(e.message ?: "连接失败")
@@ -86,7 +105,18 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
             return LoginOutcome.Success(bundle)
         }
         val flow = obj["flow_token"]?.jsonPrimitive?.contentOrNull
-        if (!flow.isNullOrBlank()) return LoginOutcome.TwoFactorRequired(flow)
+        if (!flow.isNullOrBlank()) {
+            // rc.41 challenges list the factors the account can use; the app can only complete TOTP / backup codes.
+            val methods = (obj["methods"] as? JsonArray)?.mapNotNull { runCatching { AppJson.decodeFromJsonElement(VerificationMethodOption.serializer(), it) }.getOrNull() }
+            if (methods != null && methods.isNotEmpty() && methods.none { it.method == "2fa" && it.available }) {
+                val passkey = methods.any { it.method == "passkey" }
+                return LoginOutcome.Failure(
+                    if (passkey) "该账号登录需要 Passkey 验证，App 暂不支持 Passkey。请为账号开启两步验证（2FA），或改用访问令牌登录。"
+                    else methods.firstOrNull { it.reason.isNotBlank() }?.reason ?: "该账号当前没有可用的二次验证方式"
+                )
+            }
+            return LoginOutcome.TwoFactorRequired(flow)
+        }
         return LoginOutcome.Failure("服务器返回了无法识别的登录响应")
     }
 
@@ -158,7 +188,8 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
         } catch (e: Exception) {
             return ApiResult.Err(e.message ?: "连接失败", cause = e)
         }
-        if (raw.httpStatus == 401) return ApiResult.Err("访问令牌无效", raw.code, 401)
+        if (raw.httpStatus == 401) return ApiResult.Err(ApiClient.friendlyMessage(raw.code, "访问令牌无效"), raw.code, 401)
+        if (raw.httpStatus == 403) return ApiResult.Err(ApiClient.friendlyMessage(raw.code, raw.message.ifBlank { "权限不足" }), raw.code, 403)
         if (!raw.success || raw.data == null) return ApiResult.Err(raw.message.ifBlank { "验证失败 (HTTP ${raw.httpStatus})" }, raw.code, raw.httpStatus)
         return runCatching { ApiResult.Ok(AppJson.decodeFromJsonElement(SelfUser.serializer(), raw.data)) as ApiResult<SelfUser> }
             .getOrElse { ApiResult.Err("解析用户信息失败") }
@@ -178,17 +209,53 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
         store.clearSession()
     }
 
-    /** Generates (and rotates) the account's personal access token. */
-    suspend fun generateAccessToken(): ApiResult<String> =
-        client.request("GET", "/api/user/token").map { (it as? JsonPrimitive)?.contentOrNull ?: "" }
+    // ------------------------------------------------------------------ step-up verification (rc.41)
 
-    /** Issues a short-lived security proof (2FA code) for sensitive reads such as channel keys. */
-    suspend fun securityProof(scope: String, code: String): ApiResult<String> {
-        val body = buildJsonObject { put("method", "2fa"); put("code", code); put("scope", scope) }
+    /** Which factors the signed-in account may use for [scope]. */
+    suspend fun verificationMethods(scope: String): ApiResult<VerificationRequirements> =
+        client.get("/api/verify/methods", VerificationRequirements.serializer(), mapOf("scope" to scope))
+
+    /**
+     * Exchanges a TOTP / backup code (`method = "2fa"`) or the account password (`method = "password"`) for a
+     * one-time proof bound to [scope] and [context]. The proof is valid for one minute and one request, and is
+     * sent back as `X-Security-Proof`.
+     */
+    suspend fun verify(scope: String, context: JsonObject, method: String, secret: String, encryptPassword: Boolean): ApiResult<String> {
+        val fields = mutableMapOf<String, JsonElement>("method" to JsonPrimitive(method), "scope" to JsonPrimitive(scope))
+        if (context.isNotEmpty()) fields["context"] = context
+        val body = when (method) {
+            "password" -> if (encryptPassword) client.withPassword(fields, secret) else JsonObject(fields + ("password" to JsonPrimitive(secret)))
+            else -> JsonObject(fields + ("code" to JsonPrimitive(secret.trim())))
+        }
         return client.request("POST", "/api/verify", body = body).map { d ->
             (d as? JsonObject)?.get("proof_token")?.jsonPrimitive?.contentOrNull ?: ""
         }
     }
+
+    // ------------------------------------------------------------------ scoped access tokens (rc.41, session login only)
+
+    suspend fun accessTokens(): ApiResult<AccessTokenList> = client.get("/api/user/access_tokens", AccessTokenList.serializer())
+
+    suspend fun accessTokenCatalog(): ApiResult<AccessTokenCatalog> = client.get("/api/user/access_tokens/catalog", AccessTokenCatalog.serializer())
+
+    /** `expiresAt` 0 = never; otherwise at least one hour ahead. Requires an `access_token.generate` proof. */
+    suspend fun createAccessToken(name: String, scopes: List<String>, expiresAt: Long, proof: String?): ApiResult<CreatedAccessToken> {
+        val body = buildJsonObject {
+            put("name", name)
+            put("scopes", JsonArray(scopes.map { JsonPrimitive(it) }))
+            put("expires_at", expiresAt)
+        }
+        return client.post("/api/user/access_tokens", CreatedAccessToken.serializer(), body, headers = proofHeader(proof))
+    }
+
+    suspend fun revokeAccessToken(id: Int, proof: String?): ApiResult<Unit> =
+        client.delete("/api/user/access_tokens/$id", headers = proofHeader(proof)).map { }
+
+    suspend fun revokeLegacyAccessToken(proof: String?): ApiResult<Unit> =
+        client.delete("/api/user/access_tokens/legacy", headers = proofHeader(proof)).map { }
+
+    private fun proofHeader(proof: String?): Map<String, String> =
+        if (proof.isNullOrBlank()) emptyMap() else mapOf("X-Security-Proof" to proof)
 
     // ------------------------------------------------------------------ channels
 
@@ -278,8 +345,7 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
             .map { (it as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0 }
 
     suspend fun channelKey(id: Int, proofToken: String?): ApiResult<String> {
-        val headers = if (proofToken.isNullOrBlank()) emptyMap() else mapOf("X-Security-Proof" to proofToken)
-        return client.request("POST", "/api/channel/$id/key", headers = headers).map { d ->
+        return client.request("POST", "/api/channel/$id/key", headers = proofHeader(proofToken)).map { d ->
             (d as? JsonObject)?.get("key")?.jsonPrimitive?.contentOrNull ?: (d as? JsonPrimitive)?.contentOrNull ?: ""
         }
     }
@@ -297,6 +363,39 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
     }
 
     suspend fun groups(): ApiResult<List<String>> = client.get("/api/group/", ListSerializer(String.serializer()))
+
+    /** Every billing group with vendor, ratio and served models (fork, admin). */
+    suspend fun groupDetails(): ApiResult<List<GroupDetail>> = client.get("/api/group/details", ListSerializer(GroupDetail.serializer()))
+
+    /** Groups the signed-in account may pick for its own API keys, with the ratio it pays. */
+    suspend fun selfGroups(): ApiResult<List<SelfGroup>> = client.request("GET", "/api/user/self/groups").map { d ->
+        (d as? JsonObject)?.entries?.map { (name, v) ->
+            val o = v as? JsonObject
+            SelfGroup(
+                name = name,
+                description = o.string("desc").orEmpty(),
+                ratio = o.double("ratio"),
+                ratioSource = o.string("ratio_source").orEmpty(),
+                baseRatio = o.double("base_ratio"),
+                provider = o.string("provider").orEmpty(),
+            )
+        }.orEmpty().sortedWith(compareBy({ it.ratio == null }, { it.ratio ?: 0.0 }, { it.name }))
+    }
+
+    // ------------------------------------------------------------------ channel cost & profit control (fork)
+
+    suspend fun upstreamRate(channelId: Int): ApiResult<UpstreamRateDetail> =
+        client.get("/api/channel/$channelId/upstream_rate", UpstreamRateDetail.serializer())
+
+    suspend fun saveUpstreamRate(channelId: Int, config: JsonObject): ApiResult<UpstreamRateDetail> =
+        client.put("/api/channel/$channelId/upstream_rate", UpstreamRateDetail.serializer(), config)
+
+    suspend fun probeUpstreamRate(channelId: Int): ApiResult<UpstreamRateDetail> =
+        client.post("/api/channel/$channelId/upstream_rate/probe", UpstreamRateDetail.serializer())
+
+    /** Cost basis per channel plus the groups each one fails the margin floor for. */
+    suspend fun upstreamRateSummaries(): ApiResult<List<UpstreamRateSummary>> =
+        client.get("/api/channel/upstream_rate", ListSerializer(UpstreamRateSummary.serializer()))
 
     // ------------------------------------------------------------------ logs & stats
 
@@ -329,6 +428,33 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
 
     suspend fun logStat(query: LogQuery): ApiResult<LogStat> = client.get("/api/log/stat", LogStat.serializer(), query.toParams())
 
+    /**
+     * Login / security / management events (rc.41 moved them out of `/api/log/`).
+     * category: login | security | operation | access_token
+     */
+    suspend fun auditLogs(category: String, username: String, start: Long, end: Long, requestId: String, page: Int, pageSize: Int): ApiResult<Paged<AuditLog>> =
+        client.get(
+            "/api/audit", Paged.serializer(AuditLog.serializer()),
+            mapOf(
+                "category" to category, "username" to username, "request_id" to requestId,
+                "start_timestamp" to start.takeIf { it > 0 }, "end_timestamp" to end.takeIf { it > 0 },
+                "p" to page, "page_size" to pageSize,
+            ),
+        )
+
+    /** Hourly usage aggregates (fork); available when `/api/status` reports `usage_stats_enabled`. */
+    suspend fun analyticsSummary(start: Long, end: Long, granularity: String): ApiResult<AnalyticsSummary> {
+        val tz = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+        return client.get(
+            "/api/analytics/summary/all", AnalyticsSummary.serializer(),
+            mapOf("start_timestamp" to start, "end_timestamp" to end, "granularity" to granularity, "tz_offset" to tz),
+        )
+    }
+
+    /** window: 90m | 24h | 7d | 30d */
+    suspend fun groupMonitor(window: String): ApiResult<GroupMonitorStatus> =
+        client.get("/api/group-monitor/status", GroupMonitorStatus.serializer(), mapOf("window" to window))
+
     suspend fun quotaData(start: Long, end: Long, username: String? = null, defaultTime: String = "day"): ApiResult<List<QuotaDataItem>> =
         client.get(
             "/api/data/", ListSerializer(QuotaDataItem.serializer()),
@@ -348,19 +474,31 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
 
     suspend fun user(id: Int): ApiResult<AdminUser> = client.get("/api/user/$id", AdminUser.serializer())
 
-    suspend fun createUser(username: String, displayName: String, password: String, role: Int? = null): ApiResult<Unit> {
+    /** Creating an administrator (role >= 10) needs an `admin.user.create` proof. */
+    suspend fun createUser(username: String, displayName: String, password: String, role: Int, proof: String? = null): ApiResult<Unit> {
         val body = buildJsonObject {
-            put("username", username); put("display_name", displayName); put("password", password)
-            if (role != null) put("role", role)
+            put("username", username); put("display_name", displayName); put("password", password); put("role", role)
         }
-        return client.postUnit("/api/user/", body)
+        return client.postUnit("/api/user/", body, headers = proofHeader(proof))
     }
 
-    suspend fun updateUser(user: JsonObject): ApiResult<Unit> = client.putUnit("/api/user/", user)
+    /** A body carrying `password` needs an `admin.user.update` proof; `quota` is ignored by the server. */
+    suspend fun updateUser(user: JsonObject, proof: String? = null): ApiResult<Unit> = client.putUnit("/api/user/", user, headers = proofHeader(proof))
 
-    /** action: promote | demote | enable | disable | delete */
-    suspend fun manageUser(id: Int, action: String): ApiResult<Unit> =
-        client.postUnit("/api/user/manage", buildJsonObject { put("id", id); put("action", action) })
+    /** action: promote | demote | enable | disable (proof `admin.user.manage`) | delete (proof `admin.user.delete`) */
+    suspend fun manageUser(id: Int, action: String, proof: String? = null): ApiResult<Unit> =
+        client.postUnit("/api/user/manage", buildJsonObject { put("id", id); put("action", action) }, headers = proofHeader(proof))
+
+    suspend fun userGroupOverrides(id: Int): ApiResult<UserGroupOverridesData> =
+        client.get("/api/user/$id/group_overrides", UserGroupOverridesData.serializer())
+
+    /** Replaces every override of the user; `force` confirms a save that breaks a group's margin floor. */
+    suspend fun saveUserGroupOverrides(id: Int, overrides: List<UserGroupOverride>, force: Boolean): ApiResult<UserGroupOverridesData> {
+        val body = buildJsonObject {
+            put("overrides", JsonArray(overrides.map { AppJson.encodeToJsonElement(UserGroupOverride.serializer(), it) }))
+        }
+        return client.put("/api/user/$id/group_overrides", UserGroupOverridesData.serializer(), body, query = mapOf("force" to if (force) "1" else null))
+    }
 
     /** mode: add | subtract | override ; value in raw quota units */
     suspend fun adjustUserQuota(id: Int, mode: String, value: Long): ApiResult<Unit> =
@@ -414,12 +552,42 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
 
     suspend fun options(): ApiResult<List<OptionItem>> = client.get("/api/option/", ListSerializer(OptionItem.serializer()))
 
-    suspend fun updateOption(key: String, value: String): ApiResult<Unit> =
-        client.putUnit("/api/option/", buildJsonObject { put("key", key); put("value", value) })
+    /**
+     * Saving `GroupRatio` / `GroupGroupRatio` may fail with code `MARGIN_BELOW_FLOOR` (warnings in `data`);
+     * the save is then confirmed with `force`. A successful save can still carry `margin_warnings`.
+     */
+    suspend fun updateOption(key: String, value: String, force: Boolean = false): ApiResult<List<MarginWarning>> =
+        client.request("PUT", "/api/option/", query = mapOf("force" to if (force) "1" else null), body = buildJsonObject { put("key", key); put("value", value) })
+            .let { r ->
+                when (r) {
+                    is ApiResult.Ok -> ApiResult.Ok(marginWarnings(r.root?.get("margin_warnings")), r.message, r.root)
+                    is ApiResult.Err -> r
+                }
+            }
+
+    fun marginWarnings(element: JsonElement?): List<MarginWarning> =
+        (element as? JsonArray)?.mapNotNull { runCatching { AppJson.decodeFromJsonElement(MarginWarning.serializer(), it) }.getOrNull() }.orEmpty()
 
     // ------------------------------------------------------------------ pricing
 
-    suspend fun pricing(): ApiResult<List<PricingModel>> = client.get("/api/pricing", ListSerializer(PricingModel.serializer()))
+    /**
+     * Models plus the group ratios the signed-in account pays. The endpoint puts `group_ratio`,
+     * `group_base_ratio` (fork: the list ratio an exclusive ratio replaces) and `usable_group` next to `data`.
+     */
+    suspend fun pricing(): ApiResult<PricingPage> = when (val r = client.request("GET", "/api/pricing")) {
+        is ApiResult.Err -> r
+        is ApiResult.Ok -> runCatching {
+            val models = AppJson.decodeFromJsonElement(ListSerializer(PricingModel.serializer()), r.data ?: JsonArray(emptyList()))
+            val ratios = r.root?.get("group_ratio") as? JsonObject
+            val base = r.root?.get("group_base_ratio") as? JsonObject
+            val usable = r.root?.get("usable_group") as? JsonObject
+            val groups = ratios?.entries?.mapNotNull { (name, v) ->
+                val ratio = (v as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+                PricingGroup(name, ratio, base.double(name), usable.string(name).orEmpty())
+            }.orEmpty().sortedWith(compareBy({ it.ratio }, { it.name }))
+            ApiResult.Ok(PricingPage(models, groups)) as ApiResult<PricingPage>
+        }.getOrElse { ApiResult.Err("解析定价失败: ${it.message}") }
+    }
 
     companion object {
         fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject = buildJsonObject {

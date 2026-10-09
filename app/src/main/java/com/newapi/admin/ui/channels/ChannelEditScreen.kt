@@ -78,7 +78,6 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     var showAdvanced by remember { mutableStateOf(false) }
-    var twoFaCode by remember { mutableStateOf("") }
 
     LaunchedEffect(s.saved) { if (s.saved) onBack() }
 
@@ -127,7 +126,7 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
                     )
                     if (!vm.isNew) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { vm.revealKey(null) }) { Text("查看当前密钥") }
+                            OutlinedButton(onClick = vm::revealKey) { Text("查看当前密钥") }
                             Spacer(Modifier.width(8.dp))
                             s.revealedKey?.let { k ->
                                 Text(k, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -226,22 +225,6 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
                 }
             }
         }
-    }
-
-    if (s.keyRequires2fa) {
-        AlertDialog(
-            onDismissRequest = vm::dismissKeyPrompt,
-            title = { Text("需要两步验证") },
-            text = {
-                Column {
-                    Text("查看渠道密钥需要输入账号的 2FA 动态码（站点安全策略）。", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(twoFaCode, { twoFaCode = it }, label = { Text("验证码") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = { Button(onClick = { vm.revealKey(twoFaCode); twoFaCode = "" }) { Text("验证") } },
-            dismissButton = { TextButton(onClick = vm::dismissKeyPrompt) { Text("取消") } },
-        )
     }
 }
 

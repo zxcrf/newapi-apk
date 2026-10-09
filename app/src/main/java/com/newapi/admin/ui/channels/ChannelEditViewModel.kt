@@ -7,6 +7,7 @@ import com.newapi.admin.data.ChannelTypes
 import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
+import com.newapi.admin.ui.common.StepUp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -50,7 +51,6 @@ data class ChannelEditUiState(
     val upstreamModels: List<String>? = null,
     val fetchingModels: Boolean = false,
     val revealedKey: String? = null,
-    val keyRequires2fa: Boolean = false,
     val saved: Boolean = false,
 )
 
@@ -107,28 +107,16 @@ class ChannelEditViewModel(private val channelId: Int) : ViewModel() {
 
     fun clearModels() = edit { it.copy(models = "") }
 
-    fun revealKey(code: String?) {
+    /** Root only. rc.41 binds the `channel.key.read` proof to this channel id; it works once, within a minute. */
+    fun revealKey() {
         viewModelScope.launch {
-            var proof: String? = null
-            if (!code.isNullOrBlank()) {
-                when (val p = service.securityProof("channel.key.read", code)) {
-                    is ApiResult.Ok -> proof = p.data
-                    is ApiResult.Err -> { Graph.notify(p.message); return@launch }
-                }
-            }
-            when (val r = service.channelKey(channelId, proof)) {
-                is ApiResult.Ok -> _state.update { it.copy(revealedKey = r.data, keyRequires2fa = false) }
-                is ApiResult.Err -> {
-                    if (r.httpStatus == 401 || r.httpStatus == 403 || r.message.contains("验证") || r.message.contains("2FA") || r.message.contains("proof", ignoreCase = true)) {
-                        _state.update { it.copy(keyRequires2fa = true) }
-                    }
-                    Graph.notify(r.message)
-                }
+            val context = buildJsonObject { put("channel_id", channelId) }
+            when (val r = StepUp.run("channel.key.read", context, "查看渠道 #$channelId 的密钥") { proof -> service.channelKey(channelId, proof) }) {
+                is ApiResult.Ok -> _state.update { it.copy(revealedKey = r.data) }
+                is ApiResult.Err -> if (r.code != StepUp.CANCELLED) Graph.notify(r.message)
             }
         }
     }
-
-    fun dismissKeyPrompt() = _state.update { it.copy(keyRequires2fa = false) }
 
     fun save() {
         val f = _state.value.form

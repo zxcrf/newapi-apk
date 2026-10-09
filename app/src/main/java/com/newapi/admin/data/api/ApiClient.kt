@@ -6,7 +6,9 @@ import com.newapi.admin.data.auth.AuthMode
 import com.newapi.admin.data.auth.AuthState
 import com.newapi.admin.data.auth.PersistentCookieJar
 import com.newapi.admin.data.auth.SessionStore
+import com.newapi.admin.data.auth.PasswordCrypto
 import com.newapi.admin.data.model.AuthBundle
+import com.newapi.admin.data.model.PasswordEncryptionKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +40,8 @@ sealed class ApiResult<out T> {
         val code: String? = null,
         val httpStatus: Int = 0,
         val cause: Throwable? = null,
+        /** Full response envelope, for errors that carry details in `data` (e.g. margin warnings). */
+        val root: JsonObject? = null,
     ) : ApiResult<Nothing>()
 
     val isOk: Boolean get() = this is Ok
@@ -66,7 +70,9 @@ class RawResponse(
  *  - SESSION mode: short-lived JWT in `Authorization: Bearer`, rotated through
  *    `POST /api/user/auth/refresh` using the HttpOnly `new_api_refresh` cookie held in [PersistentCookieJar].
  *    The refresh endpoint validates `Origin` in secure mode, so we send the site's own origin.
- *  - PAT mode: a long-lived personal access token (`/api/user/token`) sent as a Bearer token.
+ *  - PAT mode: a personal access token sent as a Bearer token. Since rc.41 these are scoped `nap_…` tokens
+ *    created under `/api/user/access_tokens`; the older 32-character token keeps working only until the
+ *    server's retirement date.
  */
 class ApiClient(
     private val store: SessionStore,
@@ -131,18 +137,21 @@ class ApiClient(
         deserializer: DeserializationStrategy<T>,
         body: JsonElement? = JsonObject(emptyMap()),
         query: Map<String, Any?> = emptyMap(),
+        headers: Map<String, String> = emptyMap(),
         auth: Boolean = true,
-    ): ApiResult<T> = decode(request("PUT", path, query, body, auth = auth), deserializer)
+    ): ApiResult<T> = decode(request("PUT", path, query, body, headers, auth), deserializer)
 
-    suspend fun delete(path: String, query: Map<String, Any?> = emptyMap()): ApiResult<JsonElement?> =
-        request("DELETE", path, query, null)
+    suspend fun delete(path: String, query: Map<String, Any?> = emptyMap(), headers: Map<String, String> = emptyMap()): ApiResult<JsonElement?> =
+        request("DELETE", path, query, null, headers)
 
     /** Requests where only success/message matter. */
     suspend fun postUnit(path: String, body: JsonElement? = JsonObject(emptyMap()), query: Map<String, Any?> = emptyMap(), headers: Map<String, String> = emptyMap()): ApiResult<Unit> =
         request("POST", path, query, body, headers).map { }
 
-    suspend fun putUnit(path: String, body: JsonElement? = JsonObject(emptyMap()), query: Map<String, Any?> = emptyMap()): ApiResult<Unit> =
-        request("PUT", path, query, body).map { }
+    suspend fun putUnit(path: String, body: JsonElement? = JsonObject(emptyMap()), query: Map<String, Any?> = emptyMap(), headers: Map<String, String> = emptyMap()): ApiResult<Unit> =
+        request("PUT", path, query, body, headers).map { }
+
+    fun <T> decodeData(res: ApiResult<JsonElement?>, deserializer: DeserializationStrategy<T>): ApiResult<T> = decode(res, deserializer)
 
     private fun <T> decode(res: ApiResult<JsonElement?>, deserializer: DeserializationStrategy<T>): ApiResult<T> = when (res) {
         is ApiResult.Err -> res
@@ -160,6 +169,9 @@ class ApiClient(
     /**
      * Executes an authenticated request, transparently refreshing the access token when it is about to expire
      * or when the server answers 401. Returns the envelope `data` on success.
+     *
+     * A 401 from the step-up endpoints (`/api/verify…`) only means the current credential cannot verify
+     * (e.g. a legacy access token); it never ends the session.
      */
     suspend fun request(
         method: String,
@@ -170,6 +182,7 @@ class ApiClient(
         auth: Boolean = true,
         allowRetry: Boolean = true,
     ): ApiResult<JsonElement?> = withContext(Dispatchers.IO) {
+        val stepUpEndpoint = path.startsWith("/api/verify")
         if (auth) ensureFreshToken()
         val raw = try {
             executeRaw(method, path, query, body, headers, auth)
@@ -180,20 +193,23 @@ class ApiClient(
         }
 
         if (raw.httpStatus == 401 && auth) {
+            if (stepUpEndpoint && store.current.mode != AuthMode.SESSION) {
+                return@withContext ApiResult.Err("当前登录方式（旧版访问令牌）不支持安全验证，请改用账号密码登录或新版访问令牌", raw.code, raw.httpStatus)
+            }
             if (allowRetry && recoverSession()) {
                 return@withContext request(method, path, query, body, headers, auth, allowRetry = false)
             }
-            val msg = raw.message.ifBlank { "登录已过期，请重新登录" }
+            val msg = friendlyMessage(raw.code, raw.message.ifBlank { "登录已过期，请重新登录" })
             if (allowRetry) sessionLost.tryEmit(msg)
             return@withContext ApiResult.Err(msg, raw.code, raw.httpStatus)
         }
         if (raw.httpStatus == 403) {
-            return@withContext ApiResult.Err(raw.message.ifBlank { "权限不足" }, raw.code, raw.httpStatus)
+            return@withContext ApiResult.Err(friendlyMessage(raw.code, raw.message.ifBlank { "权限不足" }), raw.code, raw.httpStatus)
         }
         if (raw.success) {
             ApiResult.Ok(raw.data, raw.message, raw.root)
         } else {
-            ApiResult.Err(raw.message.ifBlank { "请求失败 (HTTP ${raw.httpStatus})" }, raw.code, raw.httpStatus)
+            ApiResult.Err(friendlyMessage(raw.code, raw.message.ifBlank { "请求失败 (HTTP ${raw.httpStatus})" }), raw.code, raw.httpStatus, root = raw.root)
         }
     }
 
@@ -339,11 +355,39 @@ class ApiClient(
         }
     }
 
+    /**
+     * Fetches the server's password transport key; `null` when encryption is off or the endpoint predates it.
+     * Callers that get `null` send the password in clear text, as rc.25 servers expect.
+     */
+    suspend fun passwordEncryptionKey(base: String = baseUrl()): PasswordEncryptionKey? {
+        val raw = try {
+            executeRaw("GET", "/api/user/login/encryption-key", auth = false, base = base)
+        } catch (e: Exception) {
+            return null
+        }
+        if (!raw.success || raw.data == null) return null
+        val key = runCatching { AppJson.decodeFromJsonElement(PasswordEncryptionKey.serializer(), raw.data) }.getOrNull() ?: return null
+        return key.takeIf { it.enabled && it.kid.isNotBlank() && it.public_key.isNotBlank() }
+    }
+
+    /** Adds either `password` or `password_encrypted` + `encryption_key_id`, whichever the server expects. */
+    suspend fun withPassword(fields: Map<String, JsonElement>, password: String, base: String = baseUrl()): JsonObject {
+        val key = passwordEncryptionKey(base)
+        val out = fields.toMutableMap()
+        if (key == null) {
+            out["password"] = JsonPrimitive(password)
+        } else {
+            out["password_encrypted"] = JsonPrimitive(PasswordCrypto.encrypt(key.public_key, key.kid, password))
+            out["encryption_key_id"] = JsonPrimitive(key.kid)
+        }
+        return JsonObject(out)
+    }
+
     private suspend fun reloginWithPassword(): Boolean {
         val s = store.current
         if (s.username.isBlank() || s.password.isBlank()) return false
-        val body = JsonObject(mapOf("username" to JsonPrimitive(s.username), "password" to JsonPrimitive(s.password)))
         val raw = try {
+            val body = withPassword(mapOf("username" to JsonPrimitive(s.username)), s.password)
             executeRaw("POST", "/api/user/login", body = body, auth = false)
         } catch (e: Exception) {
             return false
@@ -371,6 +415,29 @@ class ApiClient(
 
     companion object {
         private const val TAG = "ApiClient"
+
+        /** Chinese text for the machine-readable codes the rc.41 auth layer returns. */
+        fun friendlyMessage(code: String?, fallback: String): String = when (code) {
+            "ACCESS_TOKEN_LEGACY_RETIRED" -> "旧版访问令牌已停用，请在「更多 → 访问令牌」或网页端生成新的 nap_ 令牌"
+            "ACCESS_TOKEN_EXPIRED" -> "访问令牌已过期，请重新生成"
+            "ACCESS_TOKEN_SCOPE_DENIED" -> "当前访问令牌没有此操作的权限（scope），请在生成令牌时勾选对应权限"
+            "ACCESS_TOKEN_ROUTE_UNDECLARED" -> "访问令牌不能调用此接口，请改用账号密码登录"
+            "AUTH_SESSION_REQUIRED" -> "此操作需要账号密码（或 GitHub）登录，访问令牌不可用"
+            "SECURITY_PROOF_REQUIRED" -> "此操作需要安全验证"
+            "SECURITY_PROOF_INVALID" -> "安全验证无效：旧版访问令牌不支持安全验证，请改用账号登录或新版访问令牌"
+            "SECURITY_PROOF_EXPIRED" -> "安全验证已过期（有效期 1 分钟），请重试"
+            "SECURITY_PROOF_CONSUMED" -> "安全验证已被使用，请重试"
+            "SECURITY_PROOF_CONTEXT_MISMATCH", "SECURITY_PROOF_SCOPE_MISMATCH" -> "安全验证与当前操作不匹配，请重试"
+            "SECURITY_PROOF_METHOD_MISMATCH" -> "该操作不接受此验证方式"
+            "SECURITY_VERIFICATION_FAILED", "TWOFA_CODE_INVALID" -> "验证失败，请检查验证码或密码"
+            "SECURITY_VERIFICATION_LOCKED" -> "两步验证已被临时锁定，请稍后再试"
+            "SECURITY_METHOD_UNAVAILABLE" -> "当前没有可用的验证方式"
+            "SECURITY_ACTION_FORBIDDEN" -> "没有权限执行此操作"
+            "SECURITY_CONTEXT_INVALID" -> "操作参数无效"
+            "TWOFA_NOT_ENABLED" -> "账号未开启两步验证"
+            "MARGIN_BELOW_FLOOR" -> "保存后有分组的全部渠道会低于利润底线"
+            else -> fallback
+        }
         const val REFRESH_COOKIE = "new_api_refresh"
         const val USER_AGENT = "NewApiAdmin-Android/1.0"
 
