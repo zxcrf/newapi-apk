@@ -139,7 +139,17 @@ data class Channel(
 ) {
     val modelList: List<String> get() = models.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     val groupList: List<String> get() = group.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** Fork: per-channel concurrency limit stored as `setting.max_concurrency`; 0 = unlimited. */
+    val maxConcurrency: Int
+        get() = settingField(setting, "max_concurrency")?.toIntOrNull() ?: 0
 }
+
+/** Reads one primitive field from a channel's `setting` JSON string. */
+fun settingField(setting: String?, key: String): String? = runCatching {
+    val obj = com.newapi.admin.data.AppJson.parseToJsonElement(setting.orEmpty().ifBlank { "{}" }) as? kotlinx.serialization.json.JsonObject
+    (obj?.get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content
+}.getOrNull()
 
 object ChannelStatus {
     const val ENABLED = 1

@@ -6,6 +6,7 @@ import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.Paged
+import com.newapi.admin.data.model.UpstreamRateSummary
 import com.newapi.admin.ui.common.PagedViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,9 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
     val tests: StateFlow<Map<Int, ChannelTestState>> = _tests
     private val _groups = MutableStateFlow<List<String>>(emptyList())
     val groups: StateFlow<List<String>> = _groups
+    /** Fork profit control: cost basis and failing groups per channel id (empty when unavailable). */
+    private val _costs = MutableStateFlow<Map<Int, UpstreamRateSummary>>(emptyMap())
+    val costs: StateFlow<Map<Int, UpstreamRateSummary>> = _costs
 
     init {
         refresh()
@@ -41,6 +45,9 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
     override fun keyOf(item: Channel): Any = item.id
 
     override suspend fun fetch(page: Int): ApiResult<Paged<Channel>> {
+        if (page == 1) viewModelScope.launch {
+            service.upstreamRateSummaries().getOrNull()?.let { list -> _costs.value = list.associateBy { it.channel_id } }
+        }
         val f = _filter.value
         return if (f.keyword.isBlank()) {
             service.channels(page, pageSize, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null }, sortBy = f.sortBy, sortOrder = f.sortOrder)

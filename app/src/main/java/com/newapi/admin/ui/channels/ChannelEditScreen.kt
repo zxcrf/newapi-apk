@@ -61,6 +61,10 @@ import com.newapi.admin.Graph
 import com.newapi.admin.data.ChannelTypes
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.ChannelStatus
+import com.newapi.admin.data.model.settingField
+import com.newapi.admin.ui.common.ChipRow
+import com.newapi.admin.ui.common.StatusChip
+import com.newapi.admin.ui.theme.StatusColors
 import com.newapi.admin.ui.common.DropdownField
 import com.newapi.admin.ui.common.ErrorBox
 import com.newapi.admin.ui.common.LoadingBox
@@ -183,6 +187,13 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
                         OutlinedTextField(f.weight, { v -> vm.edit { it.copy(weight = v.filter { c -> c.isDigit() }) } }, label = { Text("权重") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                     }
                     OutlinedTextField(f.tag, { v -> vm.edit { it.copy(tag = v) } }, label = { Text("标签（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        settingField(f.setting, "max_concurrency").orEmpty().let { if (it == "0") "" else it }, vm::setMaxConcurrency,
+                        label = { Text("最大并发（留空 = 不限）") },
+                        supportingText = { Text("渠道同时处理的请求上限，满载时请求会落到同优先级或下一档渠道" + (s.original?.let { c -> "；当前进行中 ${c.in_flight}" } ?: "")) },
+                        singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text("自动禁用", style = MaterialTheme.typography.bodyMedium)
@@ -212,6 +223,8 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
                         JsonField("其他 (other，如 Azure 版本 / Vertex 区域)", f.other) { v -> vm.edit { it.copy(other = v) } }
                     }
 
+                    if (s.cost != null) CostSection(s, vm)
+
                     s.original?.let { c ->
                         SectionTitle("状态")
                         Text(
@@ -235,4 +248,76 @@ private fun JsonField(label: String, value: String, onChange: (String) -> Unit) 
         label = { Text(label) }, minLines = 2, maxLines = 8, modifier = Modifier.fillMaxWidth(),
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
     )
+}
+
+private val upstreamTypes = listOf("sub2api" to "sub2api", "newapi" to "new-api", "official" to "官方", "own_pool" to "自有号池", "other" to "其他")
+
+/** Fork profit control: the channel's upstream cost and its margin verdict per group. */
+@Composable
+private fun CostSection(s: ChannelEditUiState, vm: ChannelEditViewModel) {
+    val detail = s.cost ?: return
+    val f = s.costForm
+    SectionTitle("上游成本与利润")
+    Text(
+        "成本 = 上游倍率 × 充值单价（元/美元，留空用全局默认 ${com.newapi.admin.ui.common.trimNumber(detail.default_recharge_price_cny)}）。" +
+            "利润控制据此判断各分组下本渠道是否低于利润底线。",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    DropdownField(label = "上游类型", value = f.upstreamType, options = upstreamTypes, onSelect = { v -> vm.editCost { it.copy(upstreamType = v, rateMode = if (v != "sub2api") "manual" else it.rateMode) } })
+    if (f.upstreamType == "sub2api") {
+        ChipRow(options = listOf("manual" to "手动倍率", "auto" to "自动查询"), selected = f.rateMode, onSelect = { v -> vm.editCost { it.copy(rateMode = v) } })
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            f.manualRatio, { v -> vm.editCost { it.copy(manualRatio = v.filter { c -> c.isDigit() || c == '.' }) } },
+            label = { Text(if (f.rateMode == "auto") "手动倍率（备用）" else "上游倍率") }, singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+            f.rechargePrice, { v -> vm.editCost { it.copy(rechargePrice = v.filter { c -> c.isDigit() || c == '.' }) } },
+            label = { Text("充值单价 (¥/$)") }, singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+        )
+    }
+    JsonField("按模型的价格比 (model_price_ratios，可选)", f.modelPriceRatios) { v -> vm.editCost { it.copy(modelPriceRatios = v) } }
+    val cfg = detail.config
+    Text(
+        buildString {
+            append(if (detail.basis.known) "当前成本基准 ×${com.newapi.admin.ui.common.trimNumber(detail.basis.ratio)}（${costSourceLabel(detail.basis.source)}）" else "成本未知")
+            if (detail.basis.stale) append(" · 已过期")
+            if (cfg.probed_at > 0) append(" · 上次查询 ${Format.relative(cfg.probed_at)}" + if (cfg.probed_ratio > 0) " ×${com.newapi.admin.ui.common.trimNumber(cfg.probed_ratio)}" else "")
+            if (cfg.probe_error.isNotBlank()) append("\n查询失败：${cfg.probe_error}")
+        },
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = vm::saveCost, enabled = !s.costBusy) { Text("保存成本配置") }
+        if (f.upstreamType == "sub2api" && cfg.upstream_type == "sub2api") OutlinedButton(onClick = vm::probeCost, enabled = !s.costBusy) { Text("立即查询倍率") }
+        if (s.costBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    }
+    if (detail.verdicts.isNotEmpty()) {
+        Text("各分组判定", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        detail.verdicts.forEach { v ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(v.group, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "成本 ${com.newapi.admin.ui.common.trimNumber(v.cost)} / 上限 ${com.newapi.admin.ui.common.trimNumber(v.cost_cap)}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                when {
+                    v.exempt -> StatusChip("豁免", StatusColors.neutral, StatusColors.neutralContainer)
+                    v.status == "ok" -> StatusChip("达标", StatusColors.ok, StatusColors.okContainer)
+                    v.status == "fail" -> StatusChip("不达标", StatusColors.bad, StatusColors.badContainer)
+                    else -> StatusChip("未知", StatusColors.neutral, StatusColors.neutralContainer)
+                }
+            }
+        }
+    }
+}
+
+private fun costSourceLabel(source: String): String = when (source) {
+    "manual" -> "手动"
+    "auto" -> "自动查询"
+    "fallback" -> "备用倍率"
+    else -> source.ifBlank { "—" }
 }

@@ -1,18 +1,18 @@
 # New API 管理（Android）
 
 一个面向 **管理员** 的原生 Android 客户端，用于管理自建的 [new-api](https://github.com/QuantumNous/new-api) LLM 网关。
-它直接调用 new-api 的面板接口（`/api/*`），针对 **v1.0.0-rc.25** 的鉴权模型开发（Bearer 短期令牌 + HttpOnly 刷新 Cookie，或个人访问令牌 PAT）。
+它直接调用 new-api 的面板接口（`/api/*`），适配 **v1.0.0-rc.41** 及其 tokengo 二开分支（Bearer 短期令牌 + HttpOnly 刷新 Cookie，或 `nap_` 访问令牌；敏感操作需安全验证）。
 
 ## 功能
 
 | 页面 | 能力 |
 | --- | --- |
 | 登录 | 站点地址 + 账号密码（支持 2FA）、GitHub OAuth（应用内 WebView）、系统访问令牌（PAT）；密码经 Android Keystore 加密保存，会话过期自动续期 |
-| 概览 | 今日消费 / RPM / TPM、渠道健康、账号余额、7/14/30 天消费趋势、模型与用户消费排行 |
-| 渠道 | 搜索 / 状态 / 类型 / 分组筛选与排序；启用禁用、测试（可选模型）、更新余额、复制、删除、批量清理禁用渠道；新建与编辑（密钥、模型、分组、优先级、权重、标签、模型重定向、参数/请求头覆盖等），拉取上游模型列表，2FA 查看密钥 |
-| 日志 | 类型 / 时间范围 / 用户 / 令牌 / 模型 / 渠道 / 分组 / 请求 ID 筛选，消费统计条，展开查看完整内容与附加信息 |
-| 用户 | 搜索、增删、启用禁用、提升/降级管理员、调整额度（增加/扣减/覆盖）、编辑资料与重置密码 |
-| 更多 | 我的令牌（创建 / 启停 / 删除 / 复制 Key）、兑换码（批量生成 / 启停 / 清理）、模型定价、系统设置（原始配置项，仅 root）、生成 PAT、退出登录 |
+| 概览 | 今日消费 / RPM / TPM、渠道健康、账号余额、7/14/30 天消费趋势、模型与用户消费排行；服务端开启时显示用量统计（缓存读写、分组排行）与分组监控 |
+| 渠道 | 搜索 / 状态 / 类型 / 分组筛选与排序；启用禁用、测试（可选模型）、更新余额、复制、删除、批量清理禁用渠道；新建与编辑（密钥、模型、分组、优先级、权重、标签、最大并发、模型重定向、参数/请求头覆盖等），拉取上游模型列表，安全验证后查看密钥；在途请求数、上游成本配置与利润判定 |
+| 日志 | 类型 / 时间范围 / 用户 / 令牌 / 模型 / 渠道 / 分组 / 请求 ID 筛选，消费统计条，展开查看完整内容与附加信息；管理 / 登录 / 安全 / 访问令牌事件读取审计日志 |
+| 用户 | 搜索、增删、启用禁用、提升/降级管理员、调整额度（增加/扣减/覆盖）、编辑资料与重置密码、按用户设置分组可见性 / 专属倍率 / 显示名；保留用户名占位账号折叠显示 |
+| 更多 | 我的令牌（创建 / 启停 / 删除 / 复制 Key / 切换分组）、兑换码（批量生成 / 启停 / 清理）、模型定价（含我的分组倍率）、系统设置（原始配置项，仅 root）、访问令牌（生成 / 吊销 `nap_` 令牌）、退出登录 |
 
 宽屏（≥720dp，平板或折叠屏展开）自动切换为侧边导航栏，手机使用底部导航。
 
@@ -35,7 +35,14 @@ GitHub Actions（`.github/workflows/android.yml`）在每次推送时构建 debu
 ### 服务端接口注意事项
 
 - `PUT /api/channel/` 不接受 `status` 字段（会返回 "Invalid parameters"），启用/禁用走 `POST /api/channel/:id/status`；App 已按此处理。
-- 查看渠道密钥需要登录会话加 2FA 动态码换取的 Security Proof，PAT 登录无法查看。
+- **安全验证（rc.41）**：启用/禁用/升降级/删除用户、重置密码、创建管理员、查看渠道密钥、生成/吊销访问令牌，都需要先 `POST /api/verify`
+  （`scope` + 与操作绑定的 `context`，两步验证码；账号没有 2FA 时可用密码）换取一次性 `X-Security-Proof`，1 分钟内有效、只能用一次。
+  App 会先不带凭证请求，服务端返回 `SECURITY_PROOF_REQUIRED` 时弹出验证框再重试。只绑定了 Passkey 的账号无法在 App 内完成验证。
+- `GET /api/user/token` 已移除，访问令牌改由 `/api/user/access_tokens` 管理（仅限账号密码 / GitHub 登录会话）。旧版 32 位令牌在服务器升级后 30 天停用，且不能做安全验证。
+- 管理 / 登录类日志已迁到 `/api/audit`；`PUT /api/user/` 会忽略 `quota`，余额修改走 `add_quota`；兑换码额度必须大于 0。
+- 服务端开启 `PASSWORD_LOGIN_ENCRYPTION_ENABLED` 时，App 会从 `/api/user/login/encryption-key` 取公钥，用 v2 信封（RSA-OAEP-SHA256 + AES-GCM）加密密码。
+- tokengo 二开接口：`/api/user/:id/group_overrides`、`/api/group/details`、`/api/channel/:id/upstream_rate`、`/api/channel/upstream_rate`、
+  `/api/analytics/summary/all`、`/api/group-monitor/status`；保存 `GroupRatio` / `GroupGroupRatio` 或用户专属倍率时如返回 `MARGIN_BELOW_FLOOR`，确认后带 `?force=1` 重存。
 
 ### 可选：正式签名
 
@@ -55,8 +62,10 @@ keyPassword=...
   `POST /api/user/auth/refresh`（携带 `X-Auth-Session` 与站点 Origin）；刷新失败且勾选了"记住密码"时会静默重新登录。
 - **GitHub OAuth**：`POST /api/oauth/state` 获取 state → WebView 打开 GitHub 授权 → 拦截站点 `/oauth/github` 回调 →
   `GET /api/oauth/github?code&state` 换取会话。站点需已在后台启用 GitHub 登录，且 OAuth App 的回调地址指向站点本身。
-- **访问令牌（PAT）**：网页端「个人设置」生成的系统访问令牌，`Authorization: Bearer <token>` 直接调用，长期有效。
-  PAT 无法查看渠道密钥（该操作要求登录会话 + 2FA Security Proof）。
+- **访问令牌**：`nap_` 开头、按权限范围（scope）授权的令牌，`Authorization: Bearer <token>` 直接调用。用于本应用时需勾选：
+  `profile:read`、`channel:read/operate/write/sensitive_write`、`group:read`、`log:read`、`user:read/write`、`api_key:read/write/reveal`、
+  `redemption:read/write`，root 另加 `option:read/write`，查看渠道密钥加 `channel:secret_view`，审计日志加 `audit:read`。
+  「更多 → 访问令牌」生成时已按此预选。
 
 ## 目录结构
 
