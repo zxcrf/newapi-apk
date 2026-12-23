@@ -18,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCard
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -67,7 +69,9 @@ import com.newapi.admin.ui.common.WarnChip
 import com.newapi.admin.ui.theme.StatusColors
 
 @Composable
-fun UsersScreen(vm: UsersViewModel = viewModel()) {
+fun UsersScreen(onOpenFollows: () -> Unit = {}, vm: UsersViewModel = viewModel()) {
+    val followed by Graph.follows.followed.collectAsStateWithLifecycle(initialValue = Graph.follows.current)
+    val followedIds = remember(followed) { followed.map { it.id }.toSet() }
     val state by vm.state.collectAsStateWithLifecycle()
     val keyword by vm.keyword.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
@@ -81,7 +85,13 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = { CompactTopBar(title = { Text(if (state.total > 0) "用户 (${state.total})" else "用户") }, scrollBehavior = scrollBehavior) },
+        topBar = {
+            CompactTopBar(
+                title = { Text(if (state.total > 0) "用户 (${state.total})" else "用户") },
+                scrollBehavior = scrollBehavior,
+                actions = { IconButton(onClick = onOpenFollows) { Icon(Icons.Default.Star, contentDescription = "我关注的用户", tint = StatusColors.warn) } },
+            )
+        },
         floatingActionButton = { FloatingActionButton(onClick = { showCreate = true }) { Icon(Icons.Default.Add, contentDescription = "新建用户") } },
     ) { padding ->
         PagedList(
@@ -109,6 +119,8 @@ fun UsersScreen(vm: UsersViewModel = viewModel()) {
                     isSelf = me?.id == u.id,
                     canManage = (me?.role ?: 0) > u.role || (me?.isRoot == true && u.role < UserRole.ROOT),
                     isRoot = me?.isRoot == true,
+                    followed = u.id in followedIds,
+                    onFollow = { if (u.id in followedIds) Graph.follows.unfollow(u.id) else Graph.follows.follow(u) },
                     onQuota = { quotaTarget = u },
                     onEdit = { editTarget = u },
                     onToggle = { vm.toggleEnabled(u) },
@@ -135,6 +147,8 @@ private fun UserCard(
     isSelf: Boolean,
     canManage: Boolean,
     isRoot: Boolean,
+    followed: Boolean,
+    onFollow: () -> Unit,
     onQuota: () -> Unit,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
@@ -168,6 +182,10 @@ private fun UserCard(
                         if (!user.remark.isNullOrBlank()) StatusChip("备注 ${user.remark}", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f))
                     }
                 }
+                IconButton(onClick = onFollow) {
+                    if (followed) Icon(Icons.Default.Star, contentDescription = "取消关注", tint = StatusColors.warn)
+                    else Icon(Icons.Default.StarBorder, contentDescription = "关注", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 IconButton(onClick = onQuota) { Icon(Icons.Default.AddCard, contentDescription = "充值", tint = MaterialTheme.colorScheme.primary) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "操作") }
@@ -199,7 +217,7 @@ private fun UserCard(
 }
 
 @Composable
-private fun QuotaDialog(user: AdminUser, onDismiss: () -> Unit, onConfirm: (String, Long) -> Unit) {
+internal fun QuotaDialog(user: AdminUser, onDismiss: () -> Unit, onConfirm: (String, Long) -> Unit) {
     var mode by remember { mutableStateOf("add") }
     var amount by remember { mutableStateOf("") }
     val usd = amount.toDoubleOrNull()

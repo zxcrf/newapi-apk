@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
 import com.newapi.admin.ui.common.ErrorBox
 import com.newapi.admin.ui.common.LoadingBox
@@ -56,8 +59,9 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, vm: DashboardViewModel = viewModel()) {
+fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFollows: () -> Unit, vm: DashboardViewModel = viewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
+    val followed by Graph.follows.followed.collectAsStateWithLifecycle(initialValue = Graph.follows.current)
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -99,6 +103,19 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, vm: Dash
                                 hint = "已用 ${Format.quota(s.self?.used_quota ?: 0)} · ${s.self?.request_count ?: 0} 次",
                                 accent = MaterialTheme.colorScheme.secondary,
                             )
+                        }
+                    }
+                    if (followed.isNotEmpty()) {
+                        item {
+                            Card(Modifier.fillMaxWidth().clickable(onClick = onOpenFollows), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Star, contentDescription = null, tint = StatusColors.warn)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("我关注的用户", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                                    Text("${followed.size} 人", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                     item {
@@ -181,7 +198,7 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, vm: Dash
 
 /** Minimal dependency-free bar chart: one bar per day, labelled with the day of month. */
 @Composable
-private fun BarChart(points: List<DayPoint>, modifier: Modifier = Modifier) {
+internal fun BarChart(points: List<DayPoint>, modifier: Modifier = Modifier) {
     val barColor = MaterialTheme.colorScheme.primary
     val gridColor = MaterialTheme.colorScheme.outlineVariant
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant

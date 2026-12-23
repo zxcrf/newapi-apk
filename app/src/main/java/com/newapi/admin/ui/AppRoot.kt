@@ -58,6 +58,7 @@ import com.newapi.admin.Graph
 import com.newapi.admin.ui.channels.ChannelEditScreen
 import com.newapi.admin.ui.channels.ChannelsScreen
 import com.newapi.admin.ui.dashboard.DashboardScreen
+import com.newapi.admin.ui.follows.FollowsScreen
 import com.newapi.admin.ui.login.LoginScreen
 import com.newapi.admin.ui.logs.LogsScreen
 import com.newapi.admin.ui.more.MoreScreen
@@ -77,6 +78,7 @@ object Routes {
     const val REDEMPTIONS = "redemptions"
     const val PRICING = "pricing"
     const val OPTIONS = "options"
+    const val FOLLOWS = "follows"
     const val CHANNEL_EDIT = "channel_edit/{id}"
     fun channelEdit(id: Int) = "channel_edit/$id"
 }
@@ -199,7 +201,7 @@ private fun navigateTopLevel(nav: NavHostController, route: String) {
 @Composable
 private fun AppNavHost(nav: NavHostController) {
     NavHost(navController = nav, startDestination = Routes.DASHBOARD) {
-        composable(Routes.DASHBOARD) { DashboardScreen(onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) }, onOpenLogs = { navigateTopLevel(nav, Routes.LOGS) }) }
+        composable(Routes.DASHBOARD) { DashboardScreen(onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) }, onOpenLogs = { navigateTopLevel(nav, Routes.LOGS) }, onOpenFollows = { nav.navigate(Routes.FOLLOWS) }) }
         composable(Routes.CHANNELS) { ChannelsScreen(onEdit = { id -> nav.navigate(Routes.channelEdit(id)) }) }
         composable(
             Routes.CHANNEL_EDIT,
@@ -209,13 +211,16 @@ private fun AppNavHost(nav: NavHostController) {
             ChannelEditScreen(channelId = id, onBack = { nav.popBackStack() })
         }
         composable(Routes.LOGS) { LogsScreen() }
-        composable(Routes.USERS) { UsersScreen() }
+        composable(Routes.USERS) { UsersScreen(onOpenFollows = { nav.navigate(Routes.FOLLOWS) }) }
         composable(Routes.MORE) {
             MoreScreen(onNavigate = { route -> nav.navigate(route) })
         }
         composable(Routes.TOKENS) { TokensScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.REDEMPTIONS) { RedemptionsScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.PRICING) { PricingScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.FOLLOWS) {
+            FollowsScreen(onBack = { nav.popBackStack() }, onAddUsers = { nav.popBackStack(); navigateTopLevel(nav, Routes.USERS) })
+        }
         composable(Routes.OPTIONS) { OptionsScreen(onBack = { nav.popBackStack() }) }
     }
 }
