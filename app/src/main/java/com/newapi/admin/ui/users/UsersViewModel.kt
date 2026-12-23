@@ -5,7 +5,12 @@ import com.newapi.admin.Graph
 import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.model.AdminUser
 import com.newapi.admin.data.model.Paged
+import com.newapi.admin.data.model.UserRole
 import com.newapi.admin.ui.common.PagedViewModel
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -13,20 +18,36 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-enum class UserSearchMode(val label: String) { ACCOUNT("账号 / 邮箱"), REMARK("备注") }
+enum class UserScope(val label: String) { ALL("全部"), DISABLED("已禁用"), NO_BALANCE("余额用尽"), ADMIN("管理员") }
+
+enum class UserSort(val label: String) {
+    NEWEST("最新注册"), LAST_LOGIN("最近登录"), USED("已用最多"), BALANCE_DESC("余额最多"), BALANCE_ASC("余额最少"), REQUESTS("请求最多"),
+}
+
+data class UserFilter(
+    val keyword: String = "",
+    val scope: UserScope = UserScope.ALL,
+    val group: String = "",
+    val sort: UserSort = UserSort.NEWEST,
+) {
+    val isDefault: Boolean get() = copy(keyword = keyword.trim()) == UserFilter()
+}
 
 class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     private val service = Graph.service
-    private val _keyword = MutableStateFlow("")
-    val keyword: StateFlow<String> = _keyword
-    private val _mode = MutableStateFlow(UserSearchMode.REMARK)
-    val mode: StateFlow<UserSearchMode> = _mode
+    private val _filter = MutableStateFlow(UserFilter())
+    val filter: StateFlow<UserFilter> = _filter
     private val _groups = MutableStateFlow<List<String>>(emptyList())
     val groups: StateFlow<List<String>> = _groups
 
-    /** Full user list used for client-side remark search (the server only matches username/email/display name). */
+    /**
+     * Full user list behind search, filters and sorting: the server cannot match remarks, so everything but the plain
+     * list is evaluated on the device.
+     */
     private var allUsers: List<AdminUser>? = null
     private var allUsersLoadedAt = 0L
+    private var allUsersJob: Deferred<ApiResult<List<AdminUser>>>? = null
+    private var searchJob: Job? = null
 
     init {
         refresh()
@@ -36,17 +57,25 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     override fun keyOf(item: AdminUser): Any = item.id
 
     override suspend fun fetch(page: Int): ApiResult<Paged<AdminUser>> {
-        val k = _keyword.value.trim()
-        if (k.isBlank()) return service.users(page, pageSize, sortBy = "id", sortOrder = "desc")
-        return when (_mode.value) {
-            UserSearchMode.ACCOUNT -> service.searchUsers(k, page, pageSize)
-            UserSearchMode.REMARK -> searchByRemark(k, page)
+        val f = _filter.value
+        if (f.isDefault) return service.users(page, pageSize, sortBy = "id", sortOrder = "desc")
+        val all = when (val r = loadAllUsers()) {
+            is ApiResult.Ok -> r.data
+            is ApiResult.Err -> return r
         }
+        val hits = select(all, f)
+        return ApiResult.Ok(Paged(items = hits.drop((page - 1) * pageSize).take(pageSize), total = hits.size, page = page, page_size = pageSize))
     }
 
-    private suspend fun loadAllUsers(force: Boolean = false): ApiResult<List<AdminUser>> {
+    /** Shared between searches, so typing another letter never restarts a download that is already running. */
+    private suspend fun loadAllUsers(): ApiResult<List<AdminUser>> {
         val cached = allUsers
-        if (!force && cached != null && System.currentTimeMillis() - allUsersLoadedAt < 120_000) return ApiResult.Ok(cached)
+        if (cached != null && System.currentTimeMillis() - allUsersLoadedAt < 120_000) return ApiResult.Ok(cached)
+        val running = allUsersJob?.takeIf { it.isActive } ?: viewModelScope.async { downloadAllUsers() }.also { allUsersJob = it }
+        return running.await()
+    }
+
+    private suspend fun downloadAllUsers(): ApiResult<List<AdminUser>> {
         val out = mutableListOf<AdminUser>()
         var page = 1
         while (page <= 100) {
@@ -59,35 +88,56 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
                 is ApiResult.Err -> return r
             }
         }
-        allUsers = out
+        if (page > 100) Graph.notify("用户过多，仅在最近注册的 ${out.size} 个用户中查找")
+        val users = out.distinctBy { it.id }
+        allUsers = users
         allUsersLoadedAt = System.currentTimeMillis()
-        return ApiResult.Ok(out)
+        return ApiResult.Ok(users)
     }
 
-    private suspend fun searchByRemark(keyword: String, page: Int): ApiResult<Paged<AdminUser>> {
-        val all = when (val r = loadAllUsers(force = page == 1)) {
-            is ApiResult.Ok -> r.data
-            is ApiResult.Err -> return r
-        }
-        val needle = keyword.lowercase()
+    private fun select(all: List<AdminUser>, f: UserFilter): List<AdminUser> {
+        val needle = f.keyword.trim()
+        fun String?.hit() = this?.contains(needle, ignoreCase = true) == true
         val hits = all.filter { u ->
-            u.remark?.lowercase()?.contains(needle) == true ||
-                u.display_name.lowercase().contains(needle) ||
-                u.username.lowercase().contains(needle)
-        }.sortedByDescending { u -> u.remark?.lowercase()?.contains(needle) == true } // remark matches first
-        val from = (page - 1) * pageSize
-        val slice = if (from >= hits.size) emptyList() else hits.subList(from, minOf(from + pageSize, hits.size))
-        return ApiResult.Ok(Paged(items = slice, total = hits.size, page = page, page_size = pageSize))
+            (f.group.isEmpty() || u.group == f.group) &&
+                when (f.scope) {
+                    UserScope.ALL -> true
+                    UserScope.DISABLED -> !u.isEnabled
+                    UserScope.NO_BALANCE -> u.quota <= 0
+                    UserScope.ADMIN -> u.role >= UserRole.ADMIN
+                } &&
+                (needle.isEmpty() || u.remark.hit() || u.display_name.hit() || u.username.hit() || u.email.hit() || u.id.toString() == needle.removePrefix("#"))
+        }
+        val sorted = when (f.sort) {
+            UserSort.NEWEST -> hits.sortedByDescending { it.id }
+            UserSort.LAST_LOGIN -> hits.sortedByDescending { it.last_login_at ?: 0 }
+            UserSort.USED -> hits.sortedByDescending { it.used_quota }
+            UserSort.BALANCE_DESC -> hits.sortedByDescending { it.quota }
+            UserSort.BALANCE_ASC -> hits.sortedBy { it.quota }
+            UserSort.REQUESTS -> hits.sortedByDescending { it.request_count }
+        }
+        return if (needle.isEmpty()) sorted else sorted.sortedByDescending { it.remark.hit() } // remark matches first
     }
 
-    fun setKeyword(v: String) = _keyword.update { v }
-    fun setMode(m: UserSearchMode) { _mode.value = m; if (_keyword.value.isNotBlank()) refresh() }
-    fun search() = refresh()
+    /** Searches while typing, once the user pauses for a moment. */
+    fun setKeyword(v: String) {
+        _filter.update { it.copy(keyword = v) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch { delay(350); refresh() }
+    }
+
+    fun search() { searchJob?.cancel(); refresh() }
+    fun setScope(v: UserScope) { _filter.update { it.copy(scope = v) }; search() }
+    fun setGroup(v: String) { _filter.update { it.copy(group = v) }; search() }
+    fun setSort(v: UserSort) { _filter.update { it.copy(sort = v) }; search() }
+
+    /** Pull-to-refresh: also drops the cached full list. */
+    fun reload() { allUsersLoadedAt = 0; refresh(silent = true) }
 
     private fun act(id: Int, action: String, onOk: (AdminUser) -> AdminUser, successMsg: String) {
         viewModelScope.launch {
             when (val r = service.manageUser(id, action)) {
-                is ApiResult.Ok -> { replaceItem({ it.id == id }, onOk); Graph.notify(successMsg) }
+                is ApiResult.Ok -> { replaceItem({ it.id == id }, onOk); patchCache(id, onOk); Graph.notify(successMsg) }
                 is ApiResult.Err -> Graph.notify(r.message)
             }
         }
@@ -104,7 +154,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     fun delete(u: AdminUser) {
         viewModelScope.launch {
             when (val r = service.manageUser(u.id, "delete")) {
-                is ApiResult.Ok -> { removeItem { it.id == u.id }; Graph.notify("已删除 ${u.username}") }
+                is ApiResult.Ok -> { removeItem { it.id == u.id }; allUsers = allUsers?.filterNot { it.id == u.id }; Graph.notify("已删除 ${u.username}") }
                 is ApiResult.Err -> Graph.notify(r.message)
             }
         }
@@ -128,21 +178,27 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
         allUsers = allUsers?.map { if (it.id == id) transform(it) else it }
     }
 
-    fun updateUser(u: AdminUser, displayName: String, group: String, quota: Long, remark: String, password: String) {
-        val body = buildJsonObject {
-            put("id", u.id)
-            put("username", u.username)
-            put("display_name", displayName.trim())
-            put("group", group.trim().ifBlank { "default" })
-            put("quota", quota)
-            put("remark", remark.trim())
-            if (password.isNotBlank()) put("password", password)
-        }
+    fun updateUser(u: AdminUser, displayName: String, group: String, remark: String, password: String) {
         viewModelScope.launch {
+            // The edit endpoint takes the balance along with the profile. Send the live value rather than the one the
+            // list was loaded with, otherwise saving a profile could hand back quota the user has spent since.
+            val quota = when (val r = service.user(u.id)) {
+                is ApiResult.Ok -> r.data.quota
+                is ApiResult.Err -> { Graph.notify("保存失败：${r.message}"); return@launch }
+            }
+            val body = buildJsonObject {
+                put("id", u.id)
+                put("username", u.username)
+                put("display_name", displayName.trim())
+                put("group", group.ifBlank { "default" })
+                put("quota", quota)
+                put("remark", remark.trim())
+                if (password.isNotBlank()) put("password", password)
+            }
             when (val r = service.updateUser(body)) {
                 is ApiResult.Ok -> {
-                    val fix: (AdminUser) -> AdminUser = { it.copy(display_name = displayName.trim(), group = group.trim().ifBlank { "default" }, quota = quota, remark = remark.trim()) }
-                    replaceItem({ it.id == u.id }, fix); patchCache(u.id, fix); Graph.notify("已保存")
+                    val fix: (AdminUser) -> AdminUser = { it.copy(display_name = displayName.trim(), group = group.ifBlank { "default" }, quota = quota, remark = remark.trim()) }
+                    replaceItem({ it.id == u.id }, fix); patchCache(u.id, fix); Graph.notify("已保存 ${u.username}")
                 }
                 is ApiResult.Err -> Graph.notify(r.message)
             }
@@ -152,7 +208,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     fun createUser(username: String, displayName: String, password: String) {
         viewModelScope.launch {
             when (val r = service.createUser(username.trim(), displayName.trim().ifBlank { username.trim() }, password)) {
-                is ApiResult.Ok -> { Graph.notify("用户已创建"); refresh(silent = true) }
+                is ApiResult.Ok -> { Graph.notify("用户已创建"); reload() }
                 is ApiResult.Err -> Graph.notify(r.message)
             }
         }

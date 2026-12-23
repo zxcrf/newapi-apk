@@ -19,16 +19,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,9 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.newapi.admin.ui.common.CompactTopBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -61,10 +63,17 @@ import com.newapi.admin.Graph
 import com.newapi.admin.data.ChannelTypes
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.ChannelStatus
+import com.newapi.admin.ui.common.CompactTopBar
+import com.newapi.admin.ui.common.DenseChips
 import com.newapi.admin.ui.common.DropdownField
 import com.newapi.admin.ui.common.ErrorBox
 import com.newapi.admin.ui.common.LoadingBox
+import com.newapi.admin.ui.common.MultiPickerSheet
+import com.newapi.admin.ui.common.PickerField
+import com.newapi.admin.ui.common.PickerOption
+import com.newapi.admin.ui.common.PickerSheet
 import com.newapi.admin.ui.common.SectionTitle
+import com.newapi.admin.ui.common.StepperField
 
 @Composable
 fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
@@ -78,6 +87,10 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     var showAdvanced by remember { mutableStateOf(false) }
+    var editModelsAsText by remember { mutableStateOf(false) }
+    var pickKnownModels by remember { mutableStateOf(false) }
+    var pickTestModel by remember { mutableStateOf(false) }
+    var pickGroups by remember { mutableStateOf(false) }
     var twoFaCode by remember { mutableStateOf("") }
 
     LaunchedEffect(s.saved) { if (s.saved) onBack() }
@@ -114,6 +127,7 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
                     OutlinedTextField(
                         f.baseUrl, { v -> vm.edit { it.copy(baseUrl = v) } },
                         label = { Text("代理地址 (Base URL)") },
+                        trailingIcon = { PasteButton { text -> vm.edit { it.copy(baseUrl = text) } } },
                         placeholder = { Text(ChannelTypes.defaultBaseUrl[f.type] ?: "留空使用官方地址") },
                         singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
@@ -122,6 +136,7 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
                         f.key, { v -> vm.edit { it.copy(key = v) } },
                         label = { Text(if (vm.isNew) "密钥（多行 = 批量创建）" else "密钥（留空保持不变）") },
                         minLines = 1, maxLines = 6,
+                        trailingIcon = { PasteButton { text -> vm.edit { it.copy(key = text) } } },
                         modifier = Modifier.fillMaxWidth(),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                     )
@@ -139,66 +154,72 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
                         OutlinedTextField(f.openaiOrganization, { v -> vm.edit { it.copy(openaiOrganization = v) } }, label = { Text("组织 ID（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
 
-                    SectionTitle("模型")
-                    OutlinedTextField(
-                        f.models, { v -> vm.edit { it.copy(models = v) } },
-                        label = { Text("模型列表（逗号分隔）") }, minLines = 2, maxLines = 8, modifier = Modifier.fillMaxWidth(),
-                        supportingText = { Text("${f.models.split(',').count { it.isNotBlank() }} 个模型") },
-                    )
+                    val models = f.models.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionTitle("模型 (${models.size})", Modifier.weight(1f))
+                        TextButton(onClick = { editModelsAsText = !editModelsAsText }) { Text(if (editModelsAsText) "完成" else "文本编辑") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = vm::fetchUpstreamModels, enabled = !s.fetchingModels) {
-                            if (s.fetchingModels) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("获取上游模型")
+                        OutlinedButton(onClick = vm::fetchUpstreamModels, enabled = !s.fetchingModels, modifier = Modifier.weight(1f)) {
+                            if (s.fetchingModels) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("从上游选择")
                         }
-                        TextButton(onClick = vm::clearModels) { Text("清空") }
+                        OutlinedButton(onClick = { pickKnownModels = true }, enabled = s.knownModels.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("从站内模型选择") }
                     }
-                    s.upstreamModels?.let { list ->
-                        val current = f.models.split(',').map { it.trim() }.toSet()
-                        Text("上游返回 ${list.size} 个模型，点击添加：", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { vm.addModels(list) }) { Text("全部添加") }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            list.forEach { m ->
-                                FilterChip(selected = m in current, onClick = { if (m !in current) vm.addModels(listOf(m)) }, label = { Text(m) })
-                            }
-                        }
+                    if (editModelsAsText) {
+                        OutlinedTextField(
+                            f.models, { v -> vm.edit { it.copy(models = v) } },
+                            label = { Text("模型列表（逗号分隔）") }, minLines = 2, maxLines = 8, modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else if (models.isNotEmpty()) {
+                        RemovableChips(models) { m -> vm.setModels(models - m) }
                     }
-                    OutlinedTextField(f.testModel, { v -> vm.edit { it.copy(testModel = v) } }, label = { Text("默认测试模型（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    PickerField("默认测试模型", f.testModel, onClick = { pickTestModel = true }, modifier = Modifier.fillMaxWidth(), placeholder = "自动")
 
                     SectionTitle("路由")
-                    OutlinedTextField(f.groups, { v -> vm.edit { it.copy(groups = v) } }, label = { Text("分组（逗号分隔）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    if (s.groups.isNotEmpty()) {
-                        val current = f.groups.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            s.groups.forEach { g ->
-                                FilterChip(
-                                    selected = g in current,
-                                    onClick = { vm.edit { it.copy(groups = (if (g in current) current - g else current + g).joinToString(",")) } },
-                                    label = { Text(g) },
-                                )
-                            }
+                    val groups = f.groups.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                    PickerField("分组 (${groups.size})", groups.joinToString("、"), onClick = { pickGroups = true }, modifier = Modifier.fillMaxWidth(), placeholder = "default")
+                    if (pickGroups) {
+                        MultiPickerSheet(
+                            title = "分组", options = (groups + s.groups).distinct(), initial = groups,
+                            onConfirm = { picked -> vm.edit { it.copy(groups = picked.joinToString(",")) }; pickGroups = false },
+                            onDismiss = { pickGroups = false },
+                        )
+                    }
+                    if (pickTestModel) {
+                        PickerSheet(
+                            title = "默认测试模型", options = models.map { PickerOption(it, it) }, selected = f.testModel,
+                            onPick = { m -> vm.edit { it.copy(testModel = m) }; pickTestModel = false },
+                            onDismiss = { pickTestModel = false },
+                            onClear = { vm.edit { it.copy(testModel = "") }; pickTestModel = false },
+                            onCustom = { m -> vm.edit { it.copy(testModel = m) }; pickTestModel = false },
+                        )
+                    }
+                    if (pickKnownModels) {
+                        MultiPickerSheet(
+                            title = "站内模型", options = (models + s.knownModels).distinct(), initial = models,
+                            onConfirm = { vm.setModels(it); pickKnownModels = false }, onDismiss = { pickKnownModels = false },
+                        )
+                    }
+                    s.upstreamModels?.let { list ->
+                        MultiPickerSheet(
+                            title = "上游 ${list.size} 个模型", options = (list + models).distinct(), initial = models,
+                            onConfirm = { vm.setModels(it); vm.dismissUpstreamModels() }, onDismiss = vm::dismissUpstreamModels,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StepperField("优先级", f.priority, { v -> vm.edit { it.copy(priority = v) } }, Modifier.weight(1f))
+                        StepperField("权重", f.weight, { v -> vm.edit { it.copy(weight = v) } }, Modifier.weight(1f), min = 0)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(f.tag, { v -> vm.edit { it.copy(tag = v) } }, label = { Text("标签（可选）") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(f.remark, { v -> vm.edit { it.copy(remark = v) } }, label = { Text("备注") }, maxLines = 3, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        SwitchRow(if (f.status == ChannelStatus.AUTO_DISABLED) "启用（已自动禁用）" else "启用", f.status == ChannelStatus.ENABLED, Modifier.weight(1f)) { v ->
+                            vm.edit { it.copy(status = if (v) ChannelStatus.ENABLED else ChannelStatus.MANUAL_DISABLED) }
                         }
+                        SwitchRow("出错自动禁用", f.autoBan, Modifier.weight(1f)) { v -> vm.edit { it.copy(autoBan = v) } }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(f.priority, { v -> vm.edit { it.copy(priority = v.filter { c -> c.isDigit() || c == '-' }) } }, label = { Text("优先级") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                        OutlinedTextField(f.weight, { v -> vm.edit { it.copy(weight = v.filter { c -> c.isDigit() }) } }, label = { Text("权重") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    }
-                    OutlinedTextField(f.tag, { v -> vm.edit { it.copy(tag = v) } }, label = { Text("标签（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            Text("自动禁用", style = MaterialTheme.typography.bodyMedium)
-                            Text("上游持续出错时自动禁用该渠道", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = f.autoBan, onCheckedChange = { v -> vm.edit { it.copy(autoBan = v) } })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            Text("启用", style = MaterialTheme.typography.bodyMedium)
-                            Text(ChannelStatus.label(f.status), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = f.status == ChannelStatus.ENABLED, onCheckedChange = { v -> vm.edit { it.copy(status = if (v) ChannelStatus.ENABLED else ChannelStatus.MANUAL_DISABLED) } })
-                    }
-                    OutlinedTextField(f.remark, { v -> vm.edit { it.copy(remark = v) } }, label = { Text("备注") }, minLines = 1, maxLines = 3, modifier = Modifier.fillMaxWidth())
 
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         SectionTitle("高级设置", Modifier.weight(1f))
@@ -242,6 +263,46 @@ fun ChannelEditScreen(channelId: Int, onBack: () -> Unit) {
             confirmButton = { Button(onClick = { vm.revealKey(twoFaCode); twoFaCode = "" }) { Text("验证") } },
             dismissButton = { TextButton(onClick = vm::dismissKeyPrompt) { Text("取消") } },
         )
+    }
+}
+
+/** Fills a field from the clipboard, for keys and addresses nobody types by hand. */
+@Composable
+private fun PasteButton(onPaste: (String) -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    IconButton(onClick = {
+        val text = clipboard.getText()?.text?.trim().orEmpty()
+        if (text.isEmpty()) Graph.notify("剪贴板里没有文本") else onPaste(text)
+    }) { Icon(Icons.Default.ContentPaste, contentDescription = "粘贴") }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+private const val COLLAPSED_CHIPS = 12
+
+/** Tap a chip to remove it. Long lists start collapsed so they do not push the rest of the form away. */
+@Composable
+private fun RemovableChips(items: List<String>, onRemove: (String) -> Unit) {
+    var showAll by remember { mutableStateOf(false) }
+    DenseChips {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (if (showAll) items else items.take(COLLAPSED_CHIPS)).forEach { item ->
+                InputChip(
+                    selected = false, onClick = { onRemove(item) },
+                    label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = { Icon(Icons.Default.Close, contentDescription = "移除", modifier = Modifier.size(16.dp)) },
+                )
+            }
+            if (items.size > COLLAPSED_CHIPS) {
+                AssistChip(onClick = { showAll = !showAll }, label = { Text(if (showAll) "收起" else "还有 ${items.size - COLLAPSED_CHIPS} 个") })
+            }
+        }
     }
 }
 

@@ -217,9 +217,14 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
         type: Int? = null,
         group: String? = null,
         model: String? = null,
+        sortBy: String? = null,
+        sortOrder: String? = null,
     ): ApiResult<Paged<Channel>> = client.get(
         "/api/channel/search", Paged.serializer(Channel.serializer()),
-        mapOf("keyword" to keyword, "group" to group, "model" to model, "status" to status, "type" to type, "p" to page, "page_size" to pageSize),
+        mapOf(
+            "keyword" to keyword, "group" to group, "model" to model, "status" to status, "type" to type, "p" to page, "page_size" to pageSize,
+            "sort_by" to sortBy, "sort_order" to sortOrder,
+        ),
     )
 
     suspend fun channel(id: Int): ApiResult<Channel> = client.get("/api/channel/$id", Channel.serializer())

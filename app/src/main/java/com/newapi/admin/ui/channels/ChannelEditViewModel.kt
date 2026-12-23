@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -82,9 +83,10 @@ class ChannelEditViewModel(private val channelId: Int) : ViewModel() {
 
     fun edit(transform: (ChannelForm) -> ChannelForm) = _state.update { it.copy(form = transform(it.form)) }
 
+    /** A new channel is named after its type until the user types a name of their own. */
     fun setType(type: Int) = edit { f ->
-        val defaultUrl = ChannelTypes.defaultBaseUrl[type]
-        f.copy(type = type, baseUrl = if (f.baseUrl.isBlank() && defaultUrl != null && f.id == 0) "" else f.baseUrl)
+        val autoNamed = isNew && (f.name.isBlank() || f.name == ChannelTypes.name(f.type))
+        f.copy(type = type, name = if (autoNamed) ChannelTypes.name(type) else f.name)
     }
 
     fun fetchUpstreamModels() {
@@ -100,12 +102,9 @@ class ChannelEditViewModel(private val channelId: Int) : ViewModel() {
         }
     }
 
-    fun addModels(models: List<String>) = edit { f ->
-        val current = f.models.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        f.copy(models = (current + models.filter { it !in current }).joinToString(","))
-    }
+    fun setModels(models: List<String>) = edit { it.copy(models = models.joinToString(",")) }
 
-    fun clearModels() = edit { it.copy(models = "") }
+    fun dismissUpstreamModels() = _state.update { it.copy(upstreamModels = null) }
 
     fun revealKey(code: String?) {
         viewModelScope.launch {
@@ -135,31 +134,7 @@ class ChannelEditViewModel(private val channelId: Int) : ViewModel() {
         if (f.name.isBlank()) return Graph.notify("请填写渠道名称")
         if (isNew && f.key.isBlank()) return Graph.notify("新建渠道必须填写密钥")
         if (f.models.isBlank()) return Graph.notify("请至少填写一个模型")
-        val channel = buildJsonObject {
-            if (!isNew) put("id", f.id)
-            put("name", f.name.trim())
-            put("type", f.type)
-            put("base_url", f.baseUrl.trim())
-            if (f.key.isNotBlank()) put("key", f.key.trim())
-            put("models", f.models.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(","))
-            put("group", f.groups.split(',').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("default") }.joinToString(","))
-            put("priority", f.priority.trim().toLongOrNull() ?: 0L)
-            put("weight", f.weight.trim().toIntOrNull() ?: 0)
-            put("tag", f.tag.trim())
-            put("test_model", f.testModel.trim())
-            put("model_mapping", f.modelMapping.trim())
-            put("status_code_mapping", f.statusCodeMapping.trim())
-            put("param_override", f.paramOverride.trim())
-            put("header_override", f.headerOverride.trim())
-            put("setting", f.setting.trim())
-            put("other", f.other.trim())
-            put("openai_organization", f.openaiOrganization.trim())
-            put("remark", f.remark.trim())
-            put("auto_ban", if (f.autoBan) 1 else 0)
-            // The update endpoint rejects any body that carries `status` ("Invalid parameters"); enabling or
-            // disabling goes through the dedicated status endpoint below instead. Creation accepts it.
-            if (isNew) put("status", f.status)
-        }
+        val channel = f.toUpdateBody(isNew)
         viewModelScope.launch {
             _state.update { it.copy(saving = true) }
             val r = if (isNew) {
@@ -182,12 +157,39 @@ class ChannelEditViewModel(private val channelId: Int) : ViewModel() {
             }
         }
     }
+}
 
-    private fun Channel.toForm() = ChannelForm(
-        id = id, name = name, type = type, baseUrl = base_url.orEmpty(), key = "", models = models, groups = group,
-        priority = (priority ?: 0).toString(), weight = (weight ?: 0).toString(), tag = tag.orEmpty(), testModel = test_model.orEmpty(),
-        modelMapping = model_mapping.orEmpty(), statusCodeMapping = status_code_mapping.orEmpty(), paramOverride = param_override.orEmpty(),
-        headerOverride = header_override.orEmpty(), setting = setting.orEmpty(), other = other.orEmpty(), openaiOrganization = openai_organization.orEmpty(),
-        remark = remark.orEmpty(), autoBan = (auto_ban ?: 1) == 1, status = status,
-    )
+internal fun Channel.toForm() = ChannelForm(
+    id = id, name = name, type = type, baseUrl = base_url.orEmpty(), key = "", models = models, groups = group,
+    priority = (priority ?: 0).toString(), weight = (weight ?: 0).toString(), tag = tag.orEmpty(), testModel = test_model.orEmpty(),
+    modelMapping = model_mapping.orEmpty(), statusCodeMapping = status_code_mapping.orEmpty(), paramOverride = param_override.orEmpty(),
+    headerOverride = header_override.orEmpty(), setting = setting.orEmpty(), other = other.orEmpty(), openaiOrganization = openai_organization.orEmpty(),
+    remark = remark.orEmpty(), autoBan = (auto_ban ?: 1) == 1, status = status,
+)
+
+/** Request body shared by creating, editing and the quick routing change in the list. */
+internal fun ChannelForm.toUpdateBody(isNew: Boolean): JsonObject = buildJsonObject {
+    if (!isNew) put("id", id)
+    put("name", name.trim())
+    put("type", type)
+    put("base_url", baseUrl.trim())
+    if (key.isNotBlank()) put("key", key.trim())
+    put("models", models.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(","))
+    put("group", groups.split(',').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("default") }.joinToString(","))
+    put("priority", priority.trim().toLongOrNull() ?: 0L)
+    put("weight", weight.trim().toIntOrNull() ?: 0)
+    put("tag", tag.trim())
+    put("test_model", testModel.trim())
+    put("model_mapping", modelMapping.trim())
+    put("status_code_mapping", statusCodeMapping.trim())
+    put("param_override", paramOverride.trim())
+    put("header_override", headerOverride.trim())
+    put("setting", setting.trim())
+    put("other", other.trim())
+    put("openai_organization", openaiOrganization.trim())
+    put("remark", remark.trim())
+    put("auto_ban", if (autoBan) 1 else 0)
+    // The update endpoint rejects any body that carries `status` ("Invalid parameters"); enabling or
+    // disabling goes through the dedicated status endpoint instead. Creation accepts it.
+    if (isNew) put("status", status)
 }

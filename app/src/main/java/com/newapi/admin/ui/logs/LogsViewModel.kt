@@ -8,25 +8,40 @@ import com.newapi.admin.data.model.LogEntry
 import com.newapi.admin.data.model.LogStat
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.ui.common.PagedViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class TimeRange(val label: String, val seconds: Long) {
-    HOUR("1小时", 3600), TODAY("今天", -1), DAYS7("7天", 7 * 86400), DAYS30("30天", 30 * 86400), ALL("全部", 0), CUSTOM("自定义", -2);
+    HOUR("1小时", 3600), TODAY("今天", -1), YESTERDAY("昨天", -3), DAYS7("7天", 7 * 86400), DAYS30("30天", 30 * 86400), ALL("全部时间", 0), CUSTOM("自定义", -2);
 
     fun start(now: Long): Long = when (this) {
-        TODAY -> {
-            val c = java.util.Calendar.getInstance()
-            c.timeInMillis = now * 1000
-            c.set(java.util.Calendar.HOUR_OF_DAY, 0); c.set(java.util.Calendar.MINUTE, 0); c.set(java.util.Calendar.SECOND, 0)
-            c.timeInMillis / 1000
-        }
+        TODAY -> startOfDay(0)
+        YESTERDAY -> startOfDay(1)
         ALL -> 0
         CUSTOM -> 0
         else -> now - seconds
     }
+
+    fun end(now: Long): Long = when (this) {
+        YESTERDAY -> startOfDay(0) - 1
+        ALL -> 0
+        else -> now + 60
+    }
+
+    private fun startOfDay(daysAgo: Long): Long =
+        java.time.LocalDate.now().minusDays(daysAgo).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
+}
+
+/** Conditions that can be picked from a list instead of typed. */
+enum class LogField(val label: String) { USER("用户"), MODEL("模型"), CHANNEL("渠道"), TOKEN("令牌"), GROUP("分组") }
+
+/** Hand-over slot used by other tabs to open the log list with a filter already applied. */
+object LogFilterRequest {
+    val pending = MutableStateFlow<LogFilter?>(null)
 }
 
 data class LogFilter(
@@ -42,24 +57,33 @@ data class LogFilter(
     val group: String = "",
     val requestId: String = "",
 ) {
-    val hasTextFilter: Boolean get() = listOf(username, tokenName, modelName, channel, group, requestId).any { it.isNotBlank() }
-
-    /** One-line description shown under the stats card. */
-    fun summary(): String {
-        val time = when (range) {
-            TimeRange.CUSTOM -> "${com.newapi.admin.data.Format.timeShort(customStart)} ~ ${com.newapi.admin.data.Format.timeShort(customEnd)}"
-            else -> range.label
-        }
-        val parts = mutableListOf(time, com.newapi.admin.data.model.LogType.label(type).let { if (type == 0) "全部类型" else it })
-        if (username.isNotBlank()) parts += "用户 $username"
-        if (tokenName.isNotBlank()) parts += "令牌 $tokenName"
-        if (modelName.isNotBlank()) parts += "模型 $modelName"
-        if (channel.isNotBlank()) parts += "渠道 #$channel"
-        if (group.isNotBlank()) parts += "分组 $group"
-        if (requestId.isNotBlank()) parts += "请求 $requestId"
-        return parts.joinToString(" · ")
+    operator fun get(field: LogField): String = when (field) {
+        LogField.USER -> username
+        LogField.MODEL -> modelName
+        LogField.CHANNEL -> channel
+        LogField.TOKEN -> tokenName
+        LogField.GROUP -> group
     }
+
+    fun with(field: LogField, value: String): LogFilter = when (field) {
+        LogField.USER -> copy(username = value)
+        LogField.MODEL -> copy(modelName = value)
+        LogField.CHANNEL -> copy(channel = value.filter { it.isDigit() })
+        LogField.TOKEN -> copy(tokenName = value)
+        LogField.GROUP -> copy(group = value)
+    }
+
+    fun rangeLabel(): String =
+        if (range == TimeRange.CUSTOM) "${com.newapi.admin.data.Format.timeShort(customStart)} ~ ${com.newapi.admin.data.Format.timeShort(customEnd)}" else range.label
 }
+
+/** Everything the pickers can offer besides what the visible log rows already reveal. */
+data class LogPickerData(
+    val users: List<String> = emptyList(),
+    val models: List<String> = emptyList(),
+    val channels: List<Pair<Int, String>> = emptyList(),
+    val groups: List<String> = emptyList(),
+)
 
 class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
     private val service = Graph.service
@@ -68,7 +92,52 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
     private val _stat = MutableStateFlow<LogStat?>(null)
     val stat: StateFlow<LogStat?> = _stat
 
+    private var statJob: Job? = null
+    private val _pickerData = MutableStateFlow(LogPickerData())
+    val pickerData: StateFlow<LogPickerData> = _pickerData
+    private val _pickerLoading = MutableStateFlow(false)
+    val pickerLoading: StateFlow<Boolean> = _pickerLoading
+    private var pickerLoadedAt = 0L
+
     init { refresh() }
+
+    /** Fetches the picker contents the first time a picker opens; kept for ten minutes. */
+    fun loadPickerData() {
+        if (_pickerLoading.value || System.currentTimeMillis() - pickerLoadedAt < 600_000) return
+        _pickerLoading.value = true
+        viewModelScope.launch {
+            val now = System.currentTimeMillis() / 1000
+            val models = async { service.knownModelNames().getOrNull() }
+            val groups = async { service.groups().getOrNull() }
+            // Users of the last week, biggest spenders first: those are the ones worth filtering by.
+            val users = async {
+                service.quotaData(now - 7 * 86400, now + 60).getOrNull()
+                    ?.filter { it.username.isNotBlank() }?.groupBy { it.username }
+                    ?.entries?.sortedByDescending { (_, rows) -> rows.sumOf { it.quota } }?.map { it.key }
+            }
+            val channels = async { allChannels() }
+            val old = _pickerData.value
+            val data = LogPickerData(
+                users = users.await() ?: old.users,
+                models = models.await() ?: old.models,
+                channels = channels.await() ?: old.channels,
+                groups = groups.await() ?: old.groups,
+            )
+            _pickerData.value = data
+            if (data.models.isNotEmpty() && data.channels.isNotEmpty()) pickerLoadedAt = System.currentTimeMillis()
+            _pickerLoading.value = false
+        }
+    }
+
+    private suspend fun allChannels(): List<Pair<Int, String>>? {
+        val out = mutableListOf<Pair<Int, String>>()
+        for (page in 1..20) {
+            val r = service.channels(page, 100, sortBy = "id", sortOrder = "desc").getOrNull() ?: break
+            out += r.items.map { it.id to it.name }
+            if (r.items.isEmpty() || out.size >= r.total) break
+        }
+        return out.distinctBy { it.first }.ifEmpty { null }
+    }
 
     private fun query(): NewApiService.LogQuery {
         val f = _filter.value
@@ -81,11 +150,7 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
             channel = f.channel.trim().toIntOrNull() ?: 0,
             group = f.group.trim(),
             startTimestamp = if (f.range == TimeRange.CUSTOM) f.customStart else f.range.start(now),
-            endTimestamp = when (f.range) {
-                TimeRange.ALL -> 0
-                TimeRange.CUSTOM -> f.customEnd
-                else -> now + 60
-            },
+            endTimestamp = if (f.range == TimeRange.CUSTOM) f.customEnd else f.range.end(now),
             requestId = f.requestId.trim(),
         )
     }
@@ -93,7 +158,10 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
     override fun keyOf(item: LogEntry): Any = item.id
 
     override suspend fun fetch(page: Int): ApiResult<Paged<LogEntry>> {
-        if (page == 1) viewModelScope.launch { _stat.value = service.logStat(query()).getOrNull() }
+        if (page == 1) {
+            statJob?.cancel()
+            statJob = viewModelScope.launch { _stat.value = service.logStat(query()).getOrNull() }
+        }
         return service.logs(query(), page, pageSize)
     }
 
@@ -109,5 +177,5 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
         refresh()
     }
     fun resetDraft() { _draft.value = LogFilter() }
-    fun setType(t: Int) { _filter.update { it.copy(type = t) }; refresh() }
+    fun edit(transform: (LogFilter) -> LogFilter) { _filter.update(transform); refresh() }
 }

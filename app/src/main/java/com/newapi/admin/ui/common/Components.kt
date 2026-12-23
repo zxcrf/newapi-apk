@@ -3,7 +3,6 @@
 package com.newapi.admin.ui.common
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -31,8 +31,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -51,11 +49,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.newapi.admin.ui.theme.StatusColors
+
+/** Lifts a saturated accent towards white on dark surfaces, where the raw colour is too dim to read. */
+@Composable
+fun legible(color: Color): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) lerp(color, Color.White, 0.4f) else color
 
 /** Small coloured pill used for statuses, types and tags. */
 @Composable
@@ -64,9 +71,9 @@ fun StatusChip(text: String, color: Color = StatusColors.neutral, container: Col
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(container)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .padding(horizontal = 6.dp, vertical = 1.dp),
     ) {
-        Text(text, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, color = legible(color), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -134,7 +141,7 @@ fun EmptyBox(message: String = "暂无数据", modifier: Modifier = Modifier) {
     }
 }
 
-/** Search field with a clear button; `onSearch` fires on the IME action. */
+/** Compact 40dp search field with a clear button; `onSearch` fires on the IME action and on clear. */
 @Composable
 fun SearchField(
     value: String,
@@ -143,19 +150,33 @@ fun SearchField(
     modifier: Modifier = Modifier,
     placeholder: String = "搜索",
 ) {
-    OutlinedTextField(
+    val keyboard = LocalSoftwareKeyboardController.current
+    val scheme = MaterialTheme.colorScheme
+    BasicTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
-        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-        trailingIcon = {
-            if (value.isNotEmpty()) IconButton(onClick = { onValueChange(""); onSearch() }) { Icon(Icons.Default.Close, contentDescription = "清空") }
-        },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        shape = RoundedCornerShape(12.dp),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSearch() }),
+        decorationBox = { inner ->
+            Row(
+                Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(20.dp)).background(scheme.surfaceContainerHigh).padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    inner()
+                }
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onValueChange(""); onSearch() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Close, contentDescription = "清空", modifier = Modifier.size(18.dp)) }
+                } else Spacer(Modifier.width(12.dp))
+            }
+        },
     )
 }
 
@@ -167,14 +188,16 @@ fun <T> ChipRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FlowRow(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        options.forEach { (value, label) ->
-            FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) })
+    DenseChips {
+        FlowRow(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (value, label) ->
+                FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) })
+            }
         }
     }
 }
 
-/** A read-only text field that opens a dropdown of options on tap. */
+/** A read-only field that opens a searchable option sheet on tap. */
 @Composable
 fun <T> DropdownField(
     label: String,
@@ -184,23 +207,15 @@ fun <T> DropdownField(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val display = options.firstOrNull { it.first == value }?.second ?: value.toString()
-    Box(modifier) {
-        OutlinedTextField(
-            value = display,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
+    PickerField(label, options.firstOrNull { it.first == value }?.second ?: value.toString(), onClick = { expanded = true }, modifier = modifier)
+    if (expanded) {
+        PickerSheet(
+            title = label,
+            options = options.map { (v, text) -> PickerOption(v, text) },
+            selected = value,
+            onPick = { expanded = false; onSelect(it) },
+            onDismiss = { expanded = false },
         )
-        // Transparent overlay captures the tap because a read-only text field swallows clicks.
-        Box(Modifier.matchParentSize().clickable { expanded = true })
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (v, text) ->
-                DropdownMenuItem(text = { Text(text) }, onClick = { expanded = false; onSelect(v) })
-            }
-        }
     }
 }
 

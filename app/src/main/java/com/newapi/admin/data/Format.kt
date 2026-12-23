@@ -72,10 +72,19 @@ object Format {
 
     private val dateTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
     private val dateShort = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    private val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val dateOnly = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
     fun time(epochSeconds: Long): String = if (epochSeconds <= 0) "—" else dateTime.format(Date(epochSeconds * 1000))
     fun timeShort(epochSeconds: Long): String = if (epochSeconds <= 0) "—" else dateShort.format(Date(epochSeconds * 1000))
+
+    /** Clock time with seconds for today, date and time for anything older. */
+    fun logTime(epochSeconds: Long): String = when {
+        epochSeconds <= 0 -> "—"
+        date(epochSeconds) == dateOnly.format(Date()) -> clock.format(Date(epochSeconds * 1000))
+        else -> timeShort(epochSeconds)
+    }
+
     fun date(epochSeconds: Long): String = if (epochSeconds <= 0) "—" else dateOnly.format(Date(epochSeconds * 1000))
 
     fun relative(epochSeconds: Long): String {
