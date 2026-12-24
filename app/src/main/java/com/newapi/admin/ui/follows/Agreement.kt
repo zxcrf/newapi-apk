@@ -1,14 +1,10 @@
 package com.newapi.admin.ui.follows
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -18,9 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.newapi.admin.data.Format
@@ -29,7 +23,6 @@ import com.newapi.admin.ui.common.ChipRow
 import com.newapi.admin.ui.common.ConfirmDialog
 import com.newapi.admin.ui.common.FormSheet
 import com.newapi.admin.ui.common.SectionTitle
-import com.newapi.admin.ui.theme.StatusColors
 import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlin.math.roundToLong
@@ -45,37 +38,7 @@ internal fun parseUsd(text: String): Long? =
 internal fun usdText(quota: Long): String =
     BigDecimal(Format.quotaToUsd(quota)).setScale(4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
-private fun describe(a: TopUpAgreement) = "低于 ${Format.quota(a.floor)} 充 ${Format.quota(a.topUp)}"
-
-/** The agreement on a user's card; turns into a call to action once the balance is below the line. */
-@Composable
-internal fun AgreementRow(card: FollowCard, onEdit: () -> Unit, onTopUp: () -> Unit) {
-    val agreement = card.agreement
-    val due = card.due
-    Row(Modifier.fillMaxWidth().padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            when {
-                agreement == null -> "设置充值约定"
-                due != null -> "已低于约定的 ${Format.quota(due.floor)}"
-                else -> "约定${describe(agreement)}"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = when {
-                due != null -> StatusColors.warn
-                agreement == null -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            fontWeight = if (due != null) FontWeight.SemiBold else null,
-            modifier = Modifier.weight(1f).clickable(onClickLabel = "修改充值约定", onClick = onEdit).padding(vertical = 8.dp),
-        )
-        if (due != null) {
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = onTopUp, enabled = !card.toppingUp) {
-                Text(if (card.toppingUp) "充值中…" else "充值 ${Format.quota(due.topUp)}")
-            }
-        }
-    }
-}
+internal fun describe(a: TopUpAgreement) = "低于 ${Format.quota(a.floor)} 充 ${Format.quota(a.topUp)}"
 
 @Composable
 internal fun TopUpConfirm(card: FollowCard, onConfirm: () -> Unit, onDismiss: () -> Unit) {

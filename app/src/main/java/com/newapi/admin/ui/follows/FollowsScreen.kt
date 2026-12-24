@@ -2,31 +2,35 @@
 
 package com.newapi.admin.ui.follows
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddCard
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,22 +47,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.AdminUser
-import com.newapi.admin.ui.common.BadChip
 import com.newapi.admin.ui.common.CompactTopBar
 import com.newapi.admin.ui.common.ConfirmDialog
+import com.newapi.admin.ui.common.DenseChips
 import com.newapi.admin.ui.common.KeyValue
-import com.newapi.admin.ui.common.WarnChip
-import com.newapi.admin.ui.common.listPadding
 import com.newapi.admin.ui.dashboard.BarChart
 import com.newapi.admin.ui.theme.StatusColors
 import com.newapi.admin.ui.users.QuotaDialog
@@ -91,32 +98,21 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
             EmptyFollows(onAddUsers, Modifier.padding(padding))
         } else {
             PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
-                LazyColumn(contentPadding = listPadding(24), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-                    item { Summary(state.cards) }
-                    val due = state.cards.mapNotNull { it.due }
-                    if (due.isNotEmpty()) {
-                        item {
-                            Text(
-                                "${due.size} 人低于约定余额，按约定共需充值 ${Format.quota(due.sumOf { it.topUp })}",
-                                style = MaterialTheme.typography.titleSmall, color = StatusColors.warn, modifier = Modifier.padding(horizontal = 4.dp),
-                            )
-                        }
-                    }
+                LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+                    item { Summary(state.cards, Modifier.padding(horizontal = 12.dp)) }
                     item {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FollowSort.entries.forEach { s ->
-                                FilterChip(selected = s == state.sort, onClick = { vm.setSort(s) }, label = { Text(s.label) })
-                            }
-                        }
+                        SortBar(state.sort, vm::setSort)
                     }
+                    stickyHeader { TableHeader() }
                     items(state.sorted, key = { it.followed.id }) { card ->
-                        FollowedUserCard(
+                        FollowedUserRow(
                             card,
                             onQuota = { quotaTarget = card.user },
                             onUnfollow = { unfollowTarget = card },
                             onAgreement = { agreementTarget = card },
                             onTopUp = { topUpTarget = card },
                         )
+                        HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     }
                 }
             }
@@ -148,14 +144,23 @@ private fun EmptyFollows(onAddUsers: () -> Unit, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun Summary(cards: List<FollowCard>) {
+private fun Summary(cards: List<FollowCard>, modifier: Modifier = Modifier) {
     val attention = cards.count { it.due != null || it.isOut || it.isLow }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-            SummaryCell("余额合计", totalOf(cards) { it.user?.quota }, Modifier.weight(1f))
-            SummaryCell("今日消费", totalOf(cards) { it.todayQuota }, Modifier.weight(1f))
-            SummaryCell("近7天", totalOf(cards) { it.weekQuota }, Modifier.weight(1f))
-            SummaryCell("需留意", "$attention 人", Modifier.weight(1f))
+    val due = cards.mapNotNull { it.due }
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SummaryCell("余额合计", totalOf(cards) { it.user?.quota }, Modifier.weight(1f))
+                SummaryCell("今日消费", totalOf(cards) { it.todayQuota }, Modifier.weight(1f))
+                SummaryCell("近7天", totalOf(cards) { it.weekQuota }, Modifier.weight(1f))
+                SummaryCell("需留意", "$attention 人", Modifier.weight(0.7f))
+            }
+            if (due.isNotEmpty()) {
+                Text(
+                    "${due.size} 人低于约定余额，按约定共需充值 ${shortQuota(due.sumOf { it.topUp })}",
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(top = 2.dp),
+                )
+            }
         }
     }
 }
@@ -169,12 +174,56 @@ private fun SummaryCell(label: String, value: String, modifier: Modifier = Modif
     val color = MaterialTheme.colorScheme.onPrimaryContainer
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = color)
-        Text(value, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = MaterialTheme.typography.titleSmall, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** Five equal segments, so all orders stay visible on one line whatever the font. */
 @Composable
-private fun FollowedUserCard(
+private fun SortBar(selected: FollowSort, onSelect: (FollowSort) -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant).selectableGroup(),
+    ) {
+        FollowSort.entries.forEach { sort ->
+            val on = sort == selected
+            Box(
+                Modifier.weight(1f).height(36.dp).clip(shape)
+                    .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .selectable(selected = on, role = Role.Tab, onClick = { onSelect(sort) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    sort.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
+                    color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** Shared by the header and the rows so that figures line up; in sp so that they grow with the font size. */
+private object Columns {
+    val balance @Composable get() = with(LocalDensity.current) { 68.sp.toDp() }
+    val spend @Composable get() = with(LocalDensity.current) { 68.sp.toDp() }
+    val action @Composable get() = with(LocalDensity.current) { 54.sp.toDp() }
+}
+
+@Composable
+private fun TableHeader() {
+    val style = MaterialTheme.typography.labelSmall
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 12.dp, vertical = 3.dp)) {
+        Text("用户", style = style, color = muted, modifier = Modifier.weight(1f))
+        Text("余额 / 可用", style = style, color = muted, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(Columns.balance))
+        Text("今日 / 7天", style = style, color = muted, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(Columns.spend))
+        Text("充值", style = style, color = muted, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.width(Columns.action))
+    }
+}
+
+/** Two lines per user; everything that is not needed at a glance opens below on tap. */
+@Composable
+private fun FollowedUserRow(
     card: FollowCard,
     onQuota: () -> Unit,
     onUnfollow: () -> Unit,
@@ -184,65 +233,111 @@ private fun FollowedUserCard(
     var expanded by rememberSaveable(card.followed.id) { mutableStateOf(false) }
     val user = card.user
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Card(Modifier.fillMaxWidth().clickable { expanded = !expanded }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(card.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(Modifier.width(6.dp))
-                    when {
-                        user != null && !user.isEnabled -> BadChip("已禁用")
-                        card.isOut -> BadChip("已用完")
-                        card.isLow -> WarnChip("快用完")
-                    }
-                }
-                IconButton(onClick = onUnfollow) { Icon(Icons.Default.Star, contentDescription = "取消关注", tint = StatusColors.warn) }
-                IconButton(onClick = onQuota, enabled = user != null) {
-                    Icon(Icons.Default.AddCard, contentDescription = "充值", tint = if (user != null) MaterialTheme.colorScheme.primary else muted)
-                }
+    val main = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+    val sub = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    val urgency = when {
+        card.isOut -> StatusColors.bad
+        card.isLow || card.due != null -> StatusColors.warn
+        else -> null
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .background(if (card.due != null) StatusColors.warnContainer else Color.Transparent)
+            .clickable(onClickLabel = if (expanded) "收起" else "展开详情") { expanded = !expanded }
+            .padding(horizontal = 12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(card.name, style = main, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RowNote(card, sub)
             }
-            val balanceColor = when {
-                card.isOut -> StatusColors.bad
-                card.isLow || card.due != null -> StatusColors.warn
-                else -> MaterialTheme.colorScheme.onSurface
+            Column(Modifier.width(Columns.balance), horizontalAlignment = Alignment.End) {
+                Text(quotaOrDash(user?.quota), style = main, fontWeight = FontWeight.SemiBold, color = urgency ?: MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                Text(daysLeftLabel(card), style = sub, color = if (card.isOut || card.isLow) urgency ?: muted else muted, maxLines = 1)
             }
-            Row(Modifier.fillMaxWidth().padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                KeyValue("余额", quotaOrDash(user?.quota), Modifier.weight(1f), valueColor = balanceColor)
-                KeyValue("今日消费", quotaOrDash(card.todayQuota), Modifier.weight(1f))
-                KeyValue("近7天", quotaOrDash(card.weekQuota), Modifier.weight(1f))
-                KeyValue(
-                    "预计可用", daysLeftLabel(card), Modifier.weight(1f),
-                    valueColor = if (card.isOut) StatusColors.bad else if (card.isLow) StatusColors.warn else MaterialTheme.colorScheme.onSurface,
-                )
+            Column(Modifier.width(Columns.spend), horizontalAlignment = Alignment.End) {
+                Text(quotaOrDash(card.todayQuota), style = main, maxLines = 1)
+                Text(quotaOrDash(card.weekQuota), style = sub, color = muted, maxLines = 1)
             }
-            val line = listOfNotNull(
-                user?.let { u -> u.remark?.ifBlank { null } ?: u.display_name.takeIf { it.isNotBlank() && it != u.username } },
-                user?.let { "分组 ${it.group}" },
-                card.rpm?.takeIf { it > 0 }?.let { "正在使用 $it RPM" },
-                card.usage?.let { u -> if (u.lastActiveHour > 0) "最近使用 ${lastActiveLabel(u.lastActiveHour)}" else null },
-            ).joinToString(" · ")
-            if (line.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(line, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp))
-            }
-            AgreementRow(card, onAgreement, onTopUp)
-            when {
-                card.error != null -> Notice(card.error, MaterialTheme.colorScheme.error)
-                card.loading && user == null -> Notice("加载中…", muted)
-            }
-            if (expanded && user != null) Details(user, card)
+            TopUpSlot(card, onQuota, onTopUp, Modifier.width(Columns.action))
+        }
+        if (expanded) Details(card, onUnfollow, onAgreement)
+    }
+}
+
+/** Second line under the name: what is wrong, or who this is and whether they are active right now. */
+@Composable
+private fun RowNote(card: FollowCard, style: TextStyle) {
+    val user = card.user
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val problem = when {
+        card.error != null -> "加载失败"
+        user != null && !user.isEnabled -> "已禁用"
+        else -> null
+    }
+    val alias = user?.let { u -> u.remark?.ifBlank { null } ?: u.display_name.takeIf { it.isNotBlank() && it != u.username } }
+    val rpm = card.rpm ?: 0
+    val lastActive = card.usage?.lastActiveHour ?: 0
+    val activity = when {
+        user == null && card.loading -> "加载中…"
+        rpm > 0 -> "$rpm RPM"
+        lastActive > 0 -> lastActiveLabel(lastActive)
+        else -> null
+    }
+    Row {
+        if (problem != null) Text(problem, style = style, color = MaterialTheme.colorScheme.error, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
+        if (alias != null) Text(alias, style = style, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp))
+        if (activity != null) Text(activity, style = style, color = if (rpm > 0) StatusColors.ok else muted, maxLines = 1)
+        // Keeps the row height when there is nothing to say.
+        if (problem == null && alias == null && activity == null) Text(" ", style = style)
+    }
+}
+
+/** The agreed amount once it is owed, otherwise the plain top-up button. */
+@Composable
+private fun TopUpSlot(card: FollowCard, onQuota: () -> Unit, onTopUp: () -> Unit, modifier: Modifier = Modifier) {
+    val due = card.due
+    val enabled = card.user != null && !card.toppingUp
+    Box(
+        modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, onClickLabel = "充值", onClick = if (due != null) onTopUp else onQuota),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (due != null) {
+            Text(
+                if (card.toppingUp) "…" else "+${shortQuota(due.topUp)}",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1, softWrap = false,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(start = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary).padding(vertical = 6.dp),
+            )
+        } else {
+            Icon(
+                Icons.Default.AddCard, contentDescription = "充值", modifier = Modifier.size(20.dp),
+                tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+            )
         }
     }
 }
 
 @Composable
-private fun Details(user: AdminUser, card: FollowCard) {
+private fun Details(card: FollowCard, onUnfollow: () -> Unit, onAgreement: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.padding(end = 10.dp)) {
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val user = card.user
+    Column(Modifier.padding(bottom = 10.dp)) {
+        if (card.error != null) Text(card.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        DenseChips {
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistChip(
+                    onClick = onAgreement, modifier = Modifier.weight(1f, fill = false),
+                    label = { Text(card.agreement?.let { "约定：${describe(it)}" } ?: "设置充值约定", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+                AssistChip(onClick = onUnfollow, label = { Text("取消关注", maxLines = 1) })
+            }
+        }
+        if (user == null) return@Column
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KeyValue("分组", user.group, Modifier.weight(1.2f))
             KeyValue("累计消费", Format.quota(user.used_quota), Modifier.weight(1f))
-            KeyValue("累计请求", Format.number(user.request_count), Modifier.weight(1f))
+            KeyValue("累计请求", Format.number(user.request_count), Modifier.weight(0.8f))
             KeyValue("最近登录", Format.relative(user.last_login_at ?: 0), Modifier.weight(1f))
         }
         val usage = card.usage ?: return@Column
@@ -256,7 +351,7 @@ private fun Details(user: AdminUser, card: FollowCard) {
         }
         Text("近 7 天每日消费 · ${Format.number(usage.count)} 次 · ${Format.number(usage.tokens)} tokens", style = MaterialTheme.typography.labelMedium, color = muted)
         Spacer(Modifier.height(6.dp))
-        BarChart(points = usage.days, modifier = Modifier.fillMaxWidth().height(96.dp))
+        BarChart(points = usage.days, modifier = Modifier.fillMaxWidth().height(80.dp))
         Spacer(Modifier.height(10.dp))
         Text("常用模型", style = MaterialTheme.typography.labelMedium, color = muted)
         usage.models.take(5).forEach { m ->
@@ -270,10 +365,8 @@ private fun Details(user: AdminUser, card: FollowCard) {
     }
 }
 
-@Composable
-private fun Notice(text: String, color: Color) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.padding(top = 4.dp, end = 10.dp))
-}
+/** For agreed amounts, which are nearly always round. */
+private fun shortQuota(quota: Long): String = Format.quota(quota).removeSuffix(".00")
 
 private fun quotaOrDash(quota: Long?): String = quota?.let { Format.quota(it) } ?: "—"
 

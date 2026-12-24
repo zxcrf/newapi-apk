@@ -75,7 +75,7 @@ data class FollowCard(
 }
 
 enum class FollowSort(val label: String) {
-    URGENT("快用完"), BALANCE("余额少"), TODAY("今日消费"), WEEK("7天消费"), ADDED("关注顺序");
+    URGENT("快用完"), BALANCE("余额少"), TODAY("今日"), WEEK("7天"), ADDED("关注顺序");
 
     fun apply(cards: List<FollowCard>): List<FollowCard> = when (this) {
         URGENT -> cards.sortedWith(compareBy({ it.due == null }, { if (it.isOut) 0.0 else it.daysLeft ?: Double.MAX_VALUE }, { it.user?.quota ?: Long.MAX_VALUE }))
