@@ -329,3 +329,64 @@ data class GroupMonitorStatus(
     val generated_at: Long = 0,
     val groups: List<GroupMonitorGroup> = emptyList(),
 )
+
+// ------------------------------------------------------------------ real-traffic quality
+
+/** Outcome of finished requests, after retries; business rejections and client cancellations are not counted. */
+@Serializable
+data class PerfSummary(
+    val avg_latency_ms: Long = 0,
+    /** Percent, 0..100. */
+    val success_rate: Double = 0.0,
+    val avg_tps: Double = 0.0,
+)
+
+@Serializable
+data class PerfModel(
+    val model_name: String = "",
+    val avg_latency_ms: Long = 0,
+    val success_rate: Double = 0.0,
+    val avg_tps: Double = 0.0,
+)
+
+/** `GET /api/perf-metrics/summary?hours=`: models come busiest first; `summary` is null when nothing was sampled. */
+@Serializable
+data class PerfSummaryAll(
+    val summary: PerfSummary? = null,
+    val window_start: Long = 0,
+    val window_end: Long = 0,
+    val models: List<PerfModel> = emptyList(),
+)
+
+/** One channel and model as a group's health rule judges it, from real relay attempts and active probes. */
+@Serializable
+data class ChannelHealthRow(
+    val group: String = "",
+    val channel_id: Int = 0,
+    val channel_name: String = "",
+    val model: String = "",
+    val total: Int = 0,
+    val failures: Int = 0,
+    val rate_limited: Int = 0,
+    val ttft_samples: Int = 0,
+    val ttft_p90_ms: Long = 0,
+    val consecutive_failures: Int = 0,
+    val ejected: Boolean = false,
+    val ejected_until: Long = 0,
+    val reason: String = "",
+    val last_traffic: Long = 0,
+    val last_probe_error: String = "",
+)
+
+@Serializable
+data class ChannelHealthRule(val window_minutes: Int = 0)
+
+/** `GET /api/group-monitor/channel-health` (fork, root): only groups with health routing switched on have rows. */
+@Serializable
+data class ChannelHealthStatus(
+    val node: String = "",
+    val enabled: Boolean = false,
+    val generated_at: Long = 0,
+    val rules: Map<String, ChannelHealthRule> = emptyMap(),
+    val rows: List<ChannelHealthRow> = emptyList(),
+)

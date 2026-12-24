@@ -16,7 +16,7 @@ class AlertNotifier(private val context: Context) {
 
     init {
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "上游余额与对账预警", NotificationManager.IMPORTANCE_HIGH).apply { description = "余额不足、计费异常，以及预警本身失效" },
+            NotificationChannel(CHANNEL, "运营预警", NotificationManager.IMPORTANCE_HIGH).apply { description = "上游余额不足、计费异常、渠道被自动禁用、分组故障，以及站点连不上" },
         )
     }
 
@@ -27,20 +27,24 @@ class AlertNotifier(private val context: Context) {
     fun post(outcome: AlertOutcome) {
         if (outcome.clearLow) manager.cancel(ID_LOW)
         if (outcome.clearTrouble) manager.cancel(ID_TROUBLE)
+        if (outcome.clearChannels) manager.cancel(ID_CHANNELS)
+        if (outcome.clearGroups) manager.cancel(ID_GROUPS)
         outcome.low?.let { show(ID_LOW, it) }
         outcome.anomaly?.let { show(ID_ANOMALY, it) }
         outcome.trouble?.let { show(ID_TROUBLE, it) }
+        outcome.channels?.let { show(ID_CHANNELS, it) }
+        outcome.groups?.let { show(ID_GROUPS, it) }
     }
 
-    fun test() = show(ID_TEST, Alert("预警通知正常", listOf("上游余额不足或计费异常时，会像这样提醒你。")))
+    fun test() = show(ID_TEST, Alert("预警通知正常", listOf("上游余额不足、渠道被自动禁用或站点连不上时，会像这样提醒你。"), AlertRules.ROUTE_DASHBOARD))
 
-    fun clear() = listOf(ID_LOW, ID_ANOMALY, ID_TROUBLE, ID_TEST).forEach(manager::cancel)
+    fun clear() = listOf(ID_LOW, ID_ANOMALY, ID_TROUBLE, ID_TEST, ID_CHANNELS, ID_GROUPS).forEach(manager::cancel)
 
     @SuppressLint("MissingPermission") // `allowed` covers it.
     private fun show(id: Int, alert: Alert) {
         if (!allowed) return
         val open = Intent(context, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_OPEN_UPSTREAM, true)
+            .putExtra(MainActivity.EXTRA_OPEN_ROUTE, alert.route)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         manager.notify(
             id,
@@ -52,7 +56,7 @@ class AlertNotifier(private val context: Context) {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .build(),
         )
     }
@@ -63,5 +67,7 @@ class AlertNotifier(private val context: Context) {
         private const val ID_ANOMALY = 1002
         private const val ID_TROUBLE = 1003
         private const val ID_TEST = 1004
+        private const val ID_CHANNELS = 1005
+        private const val ID_GROUPS = 1006
     }
 }

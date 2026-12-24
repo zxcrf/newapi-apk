@@ -61,6 +61,7 @@ import com.newapi.admin.ui.common.StepUpHost
 import com.newapi.admin.ui.dashboard.DashboardScreen
 import com.newapi.admin.ui.follows.FollowsScreen
 import com.newapi.admin.ui.login.LoginScreen
+import com.newapi.admin.data.model.LogType
 import com.newapi.admin.ui.logs.LogFilter
 import com.newapi.admin.ui.logs.LogFilterRequest
 import com.newapi.admin.ui.logs.LogsScreen
@@ -154,7 +155,10 @@ private fun MainScaffold(snackbar: SnackbarHostState) {
     // The graph exists only once the NavHost below has been composed, hence the wait for a destination.
     LaunchedEffect(destination != null) {
         if (destination != null) RouteRequest.pending.collect { route ->
-            if (route != null) { RouteRequest.pending.value = null; nav.navigate(route) { launchSingleTop = true } }
+            if (route != null) {
+                RouteRequest.pending.value = null
+                if (topLevelDestinations.any { it.route == route }) navigateTopLevel(nav, route) else nav.navigate(route) { launchSingleTop = true }
+            }
         }
     }
 
@@ -228,8 +232,16 @@ private fun openLogs(nav: NavHostController, filter: LogFilter) {
 @Composable
 private fun AppNavHost(nav: NavHostController) {
     NavHost(navController = nav, startDestination = Routes.DASHBOARD) {
-        composable(Routes.DASHBOARD) { DashboardScreen(onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) }, onOpenLogs = { navigateTopLevel(nav, Routes.LOGS) }, onOpenFollows = { nav.navigate(Routes.FOLLOWS) }, onOpenUpstream = { nav.navigate(Routes.UPSTREAM) }) }
-        composable(Routes.CHANNELS) { ChannelsScreen(onEdit = { id -> nav.navigate(Routes.channelEdit(id)) }, onOpenLogs = { id -> openLogs(nav, LogFilter(channel = id.toString())) }) }
+        composable(Routes.DASHBOARD) {
+            DashboardScreen(
+                onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) },
+                onOpenLogs = { filter -> openLogs(nav, filter) },
+                onOpenUsers = { navigateTopLevel(nav, Routes.USERS) },
+                onOpenFollows = { nav.navigate(Routes.FOLLOWS) },
+                onOpenUpstream = { nav.navigate(Routes.UPSTREAM) },
+            )
+        }
+        composable(Routes.CHANNELS) { ChannelsScreen(onEdit = { id -> nav.navigate(Routes.channelEdit(id)) }, onOpenLogs = { id, errorsOnly -> openLogs(nav, LogFilter(channel = id.toString(), type = if (errorsOnly) LogType.ERROR else LogType.ALL)) }) }
         composable(
             Routes.CHANNEL_EDIT,
             arguments = listOf(navArgument("id") { type = NavType.IntType }),

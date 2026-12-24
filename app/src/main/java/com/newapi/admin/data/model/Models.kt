@@ -33,6 +33,8 @@ data class SystemStatus(
     val usage_stats_enabled: Boolean = false,
     val group_monitor_enabled: Boolean = false,
     val group_monitor_interval_minutes: Int = 0,
+    /** The data dashboard (`/api/data`) behind daily trends and per-user usage; null on a server that does not say. */
+    val enable_data_export: Boolean? = null,
 )
 
 @Serializable
@@ -143,9 +145,13 @@ data class Channel(
     /** Fork: per-channel concurrency limit stored as `setting.max_concurrency`; 0 = unlimited. */
     val maxConcurrency: Int
         get() = settingField(setting, "max_concurrency")?.toIntOrNull() ?: 0
+
+    /** Why and when the server last changed the status by itself, e.g. the upstream error that got the channel disabled. */
+    val statusReason: String get() = settingField(other_info, "status_reason").orEmpty()
+    val statusTime: Long get() = settingField(other_info, "status_time")?.toDoubleOrNull()?.toLong() ?: 0
 }
 
-/** Reads one primitive field from a channel's `setting` JSON string. */
+/** Reads one primitive field from a JSON object kept as a string, such as a channel's `setting` or `other_info`. */
 fun settingField(setting: String?, key: String): String? = runCatching {
     val obj = com.newapi.admin.data.AppJson.parseToJsonElement(setting.orEmpty().ifBlank { "{}" }) as? kotlinx.serialization.json.JsonObject
     (obj?.get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content

@@ -9,6 +9,8 @@ import com.newapi.admin.data.api.ApiClient
 import com.newapi.admin.data.api.NewApiService
 import com.newapi.admin.data.auth.PersistentCookieJar
 import com.newapi.admin.data.auth.SessionStore
+import com.newapi.admin.data.ops.OpsRepository
+import com.newapi.admin.ui.logs.LogPrivacy
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -29,6 +31,9 @@ object Graph {
     lateinit var watch: UpstreamWatch
         private set
 
+    lateinit var ops: OpsRepository
+        private set
+
     /** One-line notices surfaced as snackbars by the root scaffold. */
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
@@ -36,12 +41,17 @@ object Graph {
         if (message.isNotBlank()) messages.tryEmit(message)
     }
 
+    lateinit var logPrivacy: LogPrivacy
+        private set
+
     fun init(context: Context) {
         if (::store.isInitialized) return
         store = SessionStore(context.applicationContext)
         follows = FollowStore(context.applicationContext, store)
         client = ApiClient(store, PersistentCookieJar(store))
         service = NewApiService(client, store)
+        logPrivacy = LogPrivacy(context.applicationContext)
+        ops = OpsRepository(service, store)
         alerts = AlertStore(context.applicationContext, store)
         watch = UpstreamWatch(context.applicationContext, store, alerts)
     }

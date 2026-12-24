@@ -164,20 +164,38 @@ fun WalletSheet(
     if (renaming) InputDialog("改名", account.name, onConfirm = { renaming = false; onRename?.invoke(it.take(60)) }, onDismiss = { renaming = false }, hint = "会保存到站点，网页端也会显示这个名字。")
 }
 
+/** What this device watches in the background; the same switches for root and for ordinary administrators. */
+@Composable
+private fun LocalAlertSettings(alerts: SiteAlerts, permission: NotificationPermission, upstream: Boolean) {
+    val config = alerts.config
+    SwitchRow("后台检查并通知", lastCheck(alerts), config.enabled) { on -> Graph.alerts.editConfig { it.copy(enabled = on) } }
+    if (config.enabled) {
+        if (!permission.granted) OutlinedButton(onClick = permission.request) { Text("打开通知权限") }
+        Text("检查间隔", style = MaterialTheme.typography.bodyMedium)
+        ChipRow(UpstreamWatch.INTERVALS.map { it to if (it < 60) "$it 分钟" else "${it / 60} 小时" }, config.intervalMinutes, onSelect = { m -> Graph.alerts.editConfig { it.copy(intervalMinutes = m) } })
+        SwitchRow("渠道被自动禁用", "服务器自己停掉一个渠道时通知，附带原因", config.channels) { on -> Graph.alerts.editConfig { it.copy(channels = on) } }
+        SwitchRow("分组故障", "站点开了分组监控时，某个分组探测不通就通知", config.groups) { on -> Graph.alerts.editConfig { it.copy(groups = on) } }
+        if (upstream) SwitchRow("上游计费异常", "连续两次检查都异常才通知", config.anomalies) { on -> Graph.alerts.editConfig { it.copy(anomalies = on) } }
+        Text(
+            (if (upstream) "上游余额不足按每个钱包自己的提醒线通知。" else "") + "站点连续两次检查都连不上时也会通知。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (permission.granted) OutlinedButton(onClick = { Graph.watch.notifier.test() }) { Text("发一条测试通知") }
+        Text("系统为了省电可能推迟检查。小米、华为、OPPO、vivo 等手机请允许本应用自启动，并把省电策略设为无限制。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The device's alert switches on their own, for the opening screen. */
+@Composable
+fun AlertSettingsSheet(alerts: SiteAlerts, permission: NotificationPermission, upstream: Boolean, onDismiss: () -> Unit) {
+    PlainSheet("预警通知", onDismiss) { LocalAlertSettings(alerts, permission, upstream) }
+}
+
 @Composable
 fun SettingsSheet(site: BillingSetting, alerts: SiteAlerts, permission: NotificationPermission, onSaveSite: (Map<String, Any>) -> Unit, onDismiss: () -> Unit) {
-    val config = alerts.config
     PlainSheet("预警与对账设置", onDismiss) {
         SectionTitle("本机预警")
-        SwitchRow("后台检查并通知", lastCheck(alerts), config.enabled) { on -> Graph.alerts.editConfig { it.copy(enabled = on) } }
-        if (config.enabled) {
-            if (!permission.granted) OutlinedButton(onClick = permission.request) { Text("打开通知权限") }
-            Text("检查间隔", style = MaterialTheme.typography.bodyMedium)
-            ChipRow(UpstreamWatch.INTERVALS.map { it to if (it < 60) "$it 分钟" else "${it / 60} 小时" }, config.intervalMinutes, onSelect = { m -> Graph.alerts.editConfig { it.copy(intervalMinutes = m) } })
-            SwitchRow("计费异常也通知", "连续两次检查都异常才通知", config.anomalies) { on -> Graph.alerts.editConfig { it.copy(anomalies = on) } }
-            if (permission.granted) OutlinedButton(onClick = { Graph.watch.notifier.test() }) { Text("发一条测试通知") }
-            Text("系统为了省电可能推迟检查。小米、华为、OPPO、vivo 等手机请允许本应用自启动，并把省电策略设为无限制。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        LocalAlertSettings(alerts, permission, upstream = true)
         SectionTitle("站点设置（网页端共用）")
         SwitchRow("上游对账", "服务器定时读取上游余额与账单", site.enabled) { onSaveSite(mapOf("enabled" to it)) }
         fun save(field: String): (Double?) -> Unit = { v -> if (v != null) onSaveSite(mapOf(field to v)) }
@@ -191,7 +209,7 @@ fun SettingsSheet(site: BillingSetting, alerts: SiteAlerts, permission: Notifica
 }
 
 private fun lastCheck(alerts: SiteAlerts): String = when {
-    !alerts.config.enabled -> "App 关闭时也能收到余额不足的提醒"
+    !alerts.config.enabled -> "App 关闭时也能收到提醒"
     alerts.state.error.isNotBlank() -> "上次检查没有成功：${alerts.state.error}"
     alerts.state.checkedAt > 0 -> "上次检查：${Format.relative(alerts.state.checkedAt)}"
     else -> "还没有检查过，稍后会自动开始"

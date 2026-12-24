@@ -3,6 +3,31 @@
 package com.newapi.admin.ui.dashboard
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import com.newapi.admin.data.model.LogType
+import com.newapi.admin.data.ops.Attention
+import com.newapi.admin.data.ops.AttentionInput
+import com.newapi.admin.data.ops.AttentionItem
+import com.newapi.admin.data.ops.AttentionLevel
+import com.newapi.admin.data.ops.AttentionReport
+import com.newapi.admin.data.ops.AttentionTarget
+import com.newapi.admin.data.ops.byChannel
+import com.newapi.admin.ui.logs.LogFilter
+import com.newapi.admin.ui.logs.TimeRange
+import com.newapi.admin.ui.upstream.AlertSettingsSheet
+import com.newapi.admin.ui.upstream.rememberNotificationPermission
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,11 +94,42 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFollows: () -> Unit, onOpenUpstream: () -> Unit, vm: DashboardViewModel = viewModel()) {
+fun DashboardScreen(
+    onOpenChannels: () -> Unit,
+    onOpenLogs: (LogFilter) -> Unit,
+    onOpenUsers: () -> Unit,
+    onOpenFollows: () -> Unit,
+    onOpenUpstream: () -> Unit,
+    vm: DashboardViewModel = viewModel(),
+) {
     val s by vm.state.collectAsStateWithLifecycle()
     val followed by Graph.follows.followed.collectAsStateWithLifecycle(initialValue = Graph.follows.current)
+    val agreements by Graph.follows.agreements.collectAsStateWithLifecycle(initialValue = Graph.follows.currentAgreements)
     val alerts by Graph.alerts.site.collectAsStateWithLifecycle(initialValue = Graph.alerts.current)
+    val permission = rememberNotificationPermission()
+    var alertSettings by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    val upstream = s.upstream?.takeIf { it.setting.enabled && it.accounts.isNotEmpty() }
+    val report = remember(s, alerts.config, agreements) {
+        Attention.build(
+            AttentionInput(
+                upstream = s.upstream, alertConfig = alerts.config, autoDisabled = s.autoDisabled, health = s.health, costs = s.costs,
+                monitor = s.monitor, perf = s.perf, risks = s.risks,
+                dueAgreements = if (agreements.isEmpty()) null else s.balances?.let { b -> agreements.count { (id, a) -> b[id]?.let(a::isDue) == true } },
+                dataExport = s.status?.enable_data_export,
+            ),
+            System.currentTimeMillis() / 1000,
+        )
+    }
+    val rangeFilter = if (s.rangeDays <= 7) TimeRange.DAYS7 else TimeRange.DAYS30
+    fun open(target: AttentionTarget) = when (target) {
+        AttentionTarget.UPSTREAM -> onOpenUpstream()
+        AttentionTarget.CHANNELS -> onOpenChannels()
+        AttentionTarget.ERROR_LOGS -> onOpenLogs(LogFilter(type = LogType.ERROR))
+        AttentionTarget.USERS -> onOpenUsers()
+        AttentionTarget.FOLLOWS -> onOpenFollows()
+        AttentionTarget.NONE -> Unit
+    }
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -86,39 +142,47 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFo
                         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
-                actions = { IconButton(onClick = vm::refresh) { Icon(Icons.Default.Refresh, contentDescription = "刷新") } },
+                actions = {
+                    if (s.isAdmin) IconButton(onClick = { alertSettings = true }) {
+                        // Alerts that are switched on but may not notify would fail silently, so the bell says so.
+                        if (alerts.config.enabled && !permission.granted) Icon(Icons.Default.NotificationsOff, contentDescription = "预警通知没有权限", tint = legible(StatusColors.warn))
+                        else Icon(Icons.Default.NotificationsNone, contentDescription = "预警通知")
+                    }
+                    IconButton(onClick = vm::reload) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
+                },
             )
         },
     ) { padding ->
         when {
             s.loading -> LoadingBox(Modifier.padding(padding))
-            s.error != null && s.status == null -> ErrorBox(s.error ?: "", Modifier.padding(padding), onRetry = vm::refresh)
-            else -> PullToRefreshBox(isRefreshing = s.refreshing, onRefresh = vm::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
+            s.error != null && s.status == null -> ErrorBox(s.error ?: "", Modifier.padding(padding), onRetry = vm::reload)
+            else -> PullToRefreshBox(isRefreshing = s.refreshing, onRefresh = vm::reload, modifier = Modifier.padding(padding).fillMaxSize()) {
                 LazyColumn(contentPadding = listPadding(24), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (s.isAdmin) item { AttentionCard(report, loading = s.risksLoading, onOpen = ::open) }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatTile("今日消费", Format.quota(s.todayStat?.quota ?: 0), Modifier.weight(1f), hint = "自 00:00 起")
-                            StatTile("RPM / TPM", "${s.todayStat?.rpm ?: 0} / ${Format.number(s.todayStat?.tpm ?: 0)}", Modifier.weight(1f), hint = "最近一分钟", accent = MaterialTheme.colorScheme.tertiary)
+                            RevenueTile(s, Modifier.weight(1f).clickable { onOpenLogs(LogFilter(type = LogType.CONSUME)) })
+                            if (upstream != null) {
+                                val spent = upstream.accounts.sumOf { it.spent_today }
+                                val revenue = Format.quotaToUsd(s.todayStat?.quota ?: 0)
+                                StatTile(
+                                    "上游今日花费", Format.credit(spent), Modifier.weight(1f).clickable(onClick = onOpenUpstream),
+                                    hint = "粗算毛利 ${Format.credit(revenue - spent, signed = true)}",
+                                    accent = MaterialTheme.colorScheme.tertiary,
+                                )
+                            } else SuccessTile(s, Modifier.weight(1f).clickable { open(AttentionTarget.ERROR_LOGS) })
                         }
                     }
-                    item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatTile(
-                                "渠道", if (s.enabledChannels < 0) "—" else "${s.enabledChannels} 启用",
-                                Modifier.weight(1f).clickable(onClick = onOpenChannels),
-                                hint = if (s.disabledChannels > 0) "${s.disabledChannels} 个已禁用" else "全部正常",
-                                accent = if (s.disabledChannels > 0) StatusColors.warn else StatusColors.ok,
-                            )
-                            StatTile(
-                                "我的余额", Format.quota(s.self?.quota ?: 0), Modifier.weight(1f),
-                                hint = "已用 ${Format.quota(s.self?.used_quota ?: 0)} · ${s.self?.request_count ?: 0} 次",
-                                accent = MaterialTheme.colorScheme.secondary,
-                            )
+                    if (upstream != null) {
+                        item {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SuccessTile(s, Modifier.weight(1f).clickable { open(AttentionTarget.ERROR_LOGS) })
+                                RunwayTile(upstream, alerts.config, Modifier.weight(1f).clickable(onClick = onOpenUpstream))
+                            }
                         }
                     }
-                    s.upstream?.takeIf { it.setting.enabled && it.accounts.isNotEmpty() }?.let { u ->
-                        item { UpstreamCard(u, alerts.config, onOpenUpstream) }
-                    }
+                    item { TrafficRow(s, onOpenChannels) }
+                    upstream?.let { u -> item { UpstreamCard(u, alerts.config, onOpenUpstream) } }
                     if (followed.isNotEmpty()) {
                         item {
                             Card(Modifier.fillMaxWidth().clickable(onClick = onOpenFollows), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -134,18 +198,25 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFo
                     }
                     item {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SectionTitle("消费趋势", Modifier.weight(1f))
+                            SectionTitle("收入趋势", Modifier.weight(1f))
                             listOf(7, 14, 30).forEach { d ->
                                 FilterChip(selected = s.rangeDays == d, onClick = { vm.setRange(d) }, label = { Text("${d}天") }, modifier = Modifier.padding(start = 6.dp))
                             }
                         }
                     }
-                    item {
+                    if (s.status?.enable_data_export == false) item {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Text(
+                                "站点没有开启数据看板，所以这里没有每日趋势、模型排行和用户用量。在网页端的系统设置里打开“数据看板”后，才会从那时起开始记录。",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    } else item {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(14.dp)) {
                                 Row(Modifier.fillMaxWidth()) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("消费", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("收入", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(Format.quota(s.rangeQuota), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     }
                                     Column(Modifier.weight(1f)) {
@@ -178,13 +249,13 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFo
                         item { GroupMonitorCard(m) }
                     }
                     if (s.models.isNotEmpty()) {
-                        item { SectionTitle("模型消费排行") }
+                        item { SectionTitle("模型收入排行（${s.rangeDays} 天）") }
                         item {
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(Modifier.padding(vertical = 6.dp)) {
                                     val max = s.models.maxOf { it.quota }.coerceAtLeast(1)
                                     s.models.forEach { m ->
-                                        Column(Modifier.fillMaxWidth().clickable(onClick = onOpenLogs).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                                        Column(Modifier.fillMaxWidth().clickable { onOpenLogs(LogFilter(range = rangeFilter, modelName = m.model)) }.padding(horizontal = 14.dp, vertical = 6.dp)) {
                                             Row(Modifier.fillMaxWidth()) {
                                                 Text(m.model, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(Format.quota(m.quota), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
@@ -202,12 +273,12 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFo
                         }
                     }
                     if (s.users.isNotEmpty()) {
-                        item { SectionTitle("用户消费排行") }
+                        item { SectionTitle("用户消费排行（${s.rangeDays} 天）") }
                         item {
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(Modifier.padding(vertical = 6.dp)) {
                                     s.users.forEachIndexed { i, u ->
-                                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(Modifier.fillMaxWidth().clickable { onOpenLogs(LogFilter(range = rangeFilter, username = u.username)) }.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp))
                                             Text(u.username, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${Format.number(u.count)} 次", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -221,6 +292,118 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFo
                     }
                 }
             }
+        }
+    }
+    if (alertSettings) AlertSettingsSheet(alerts, permission, upstream = s.isRoot, onDismiss = { alertSettings = false })
+}
+
+/** What needs the operator now, worst first; each line leads to the screen where it can be dealt with. */
+@Composable
+private fun AttentionCard(report: AttentionReport, loading: Boolean, onOpen: (AttentionTarget) -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("需要关注", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                else if (report.items.isNotEmpty()) Text("${report.items.size} 项", style = MaterialTheme.typography.labelMedium, color = muted)
+            }
+            if (report.items.isEmpty()) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = legible(StatusColors.ok))
+                    Spacer(Modifier.width(10.dp))
+                    Text(if (loading) "正在检查…" else "现在没有需要处理的事", style = MaterialTheme.typography.bodyMedium)
+                }
+            } else report.items.forEach { item -> AttentionLine(item, onOpen) }
+            if (report.checked.isNotEmpty()) {
+                Text("已检查：${report.checked.joinToString("、")}", style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttentionLine(item: AttentionItem, onOpen: (AttentionTarget) -> Unit) {
+    val color = when (item.level) {
+        AttentionLevel.BAD -> StatusColors.bad
+        AttentionLevel.WARN -> StatusColors.warn
+        AttentionLevel.INFO -> StatusColors.info
+    }
+    val linked = item.target != AttentionTarget.NONE
+    Row(Modifier.fillMaxWidth().clickable(enabled = linked) { onOpen(item.target) }.padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(legible(color)))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            if (item.detail.isNotBlank()) Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        if (linked) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** What users spent today is what the site earned; yesterday up to the same time of day tells ahead from behind. */
+@Composable
+private fun RevenueTile(s: DashboardUiState, modifier: Modifier) {
+    val today = s.todayStat?.quota ?: 0
+    val before = s.yesterdayStat?.quota
+    val hint = when {
+        before == null -> "用户消费，自 00:00 起"
+        before <= 0 -> "昨日同时段没有收入"
+        else -> "昨日同时段 ${Format.quota(before)}，${String.format(Locale.US, "%+.0f%%", (today - before) * 100.0 / before)}"
+    }
+    StatTile("今日收入", Format.quota(today), modifier, hint = hint)
+}
+
+/** Share of real requests that succeeded over the last two clock hours. */
+@Composable
+private fun SuccessTile(s: DashboardUiState, modifier: Modifier) {
+    val summary = s.perf?.summary
+    val since = s.perf?.window_start?.takeIf { it > 0 }?.let { "自 ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it * 1000))} 起" }
+    val hint = when {
+        s.perf == null -> "站点没有提供这项数据"
+        summary == null -> "最近两小时没有请求"
+        s.errorLogs > 0 -> listOfNotNull(since, "今日错误 ${s.errorLogs} 条").joinToString(" · ")
+        s.errorLogs == 0 && summary.success_rate < 100 -> listOfNotNull(since, "站点没有记录错误日志").joinToString(" · ")
+        else -> listOfNotNull(since, "平均 ${Format.millis(summary.avg_latency_ms)}").joinToString(" · ")
+    }
+    val accent = when {
+        summary == null -> MaterialTheme.colorScheme.onSurfaceVariant
+        summary.success_rate < Attention.SUCCESS_BAD_PCT -> legible(StatusColors.bad)
+        summary.success_rate < Attention.SUCCESS_WARN_PCT -> legible(StatusColors.warn)
+        else -> legible(StatusColors.ok)
+    }
+    StatTile("成功率", summary?.let { Attention.pct(it.success_rate) } ?: "—", modifier, hint = hint, accent = accent)
+}
+
+/** The supplier wallet that runs dry first: that one decides how long the site keeps serving. */
+@Composable
+private fun RunwayTile(data: BillingOverview, config: AlertConfig, modifier: Modifier) {
+    val tightest = data.accounts.filter { it.active && it.runway_hours != null }.minByOrNull { it.runway_hours ?: Double.MAX_VALUE }
+    if (tightest == null) {
+        StatTile("上游最短可用", "—", modifier, hint = "近期没有花费，无法估算", accent = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val low = config.line(tightest.id, data.setting).isLow(tightest)
+    StatTile(
+        "上游最短可用", Format.span(((tightest.runway_hours ?: 0.0) * 3600).toLong()), modifier,
+        hint = "${tightest.name} · 余额 ${Format.credit(tightest.balance)}",
+        accent = legible(if (low) StatusColors.bad else StatusColors.ok),
+    )
+}
+
+/** Load and channel counts in one thin row: worth a glance, not a tile each. */
+@Composable
+private fun TrafficRow(s: DashboardUiState, onOpenChannels: () -> Unit) {
+    val auto = s.autoDisabled?.size
+    val manual = if (s.disabledChannels >= 0 && auto != null) (s.disabledChannels - auto).coerceAtLeast(0) else null
+    val ejected = s.health?.takeIf { it.enabled }?.byChannel()?.values?.count { it.ejected }
+    Card(Modifier.fillMaxWidth().clickable(onClick = onOpenChannels), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            MiniStat("RPM / TPM", "${s.todayStat?.rpm ?: 0} / ${Format.number(s.todayStat?.tpm ?: 0)}", Modifier.weight(1.4f))
+            MiniStat("启用渠道", if (s.enabledChannels < 0) "—" else s.enabledChannels.toString(), Modifier.weight(1f))
+            MiniStat("自动禁用", auto?.toString() ?: "—", Modifier.weight(1f), color = if ((auto ?: 0) > 0) legible(StatusColors.bad) else MaterialTheme.colorScheme.onSurface)
+            if (ejected != null) MiniStat("路由暂停", ejected.toString(), Modifier.weight(1f), color = if (ejected > 0) legible(StatusColors.warn) else MaterialTheme.colorScheme.onSurface)
+            else MiniStat("手动禁用", manual?.toString() ?: "—", Modifier.weight(1f))
         }
     }
 }
@@ -266,7 +449,7 @@ internal fun BarChart(points: List<DayPoint>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface) {
+private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)

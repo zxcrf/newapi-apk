@@ -13,6 +13,7 @@ import com.newapi.admin.data.model.AuthBundle
 import com.newapi.admin.data.model.BillingDayDetail
 import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.Channel
+import com.newapi.admin.data.model.ChannelHealthStatus
 import com.newapi.admin.data.model.CreatedAccessToken
 import com.newapi.admin.data.model.GroupDetail
 import com.newapi.admin.data.model.GroupMonitorStatus
@@ -21,6 +22,7 @@ import com.newapi.admin.data.model.LogStat
 import com.newapi.admin.data.model.MarginWarning
 import com.newapi.admin.data.model.OptionItem
 import com.newapi.admin.data.model.Paged
+import com.newapi.admin.data.model.PerfSummaryAll
 import com.newapi.admin.data.model.PricingModel
 import com.newapi.admin.data.model.QuotaDataItem
 import com.newapi.admin.data.model.Redemption
@@ -428,7 +430,7 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
 
     // ------------------------------------------------------------------ logs & stats
 
-    class LogQuery(
+    data class LogQuery(
         val type: Int = 0,
         val username: String = "",
         val tokenName: String = "",
@@ -483,6 +485,21 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
     /** window: 90m | 24h | 7d | 30d */
     suspend fun groupMonitor(window: String): ApiResult<GroupMonitorStatus> =
         client.get("/api/group-monitor/status", GroupMonitorStatus.serializer(), mapOf("window" to window))
+
+    /** Success rate of real requests over the last [hours] clock hours, the running one included. */
+    suspend fun perfSummary(hours: Int): ApiResult<PerfSummaryAll> =
+        client.get("/api/perf-metrics/summary", PerfSummaryAll.serializer(), mapOf("hours" to hours))
+
+    /** Per-channel health from real traffic (fork, root only). */
+    suspend fun channelHealth(): ApiResult<ChannelHealthStatus> =
+        client.get("/api/group-monitor/channel-health", ChannelHealthStatus.serializer())
+
+    /**
+     * Hourly usage per user. `/api/data/` without a username groups by model only, so rankings and anything else
+     * per user have to come from here; rows carry `username` but no model.
+     */
+    suspend fun usageByUser(start: Long, end: Long): ApiResult<List<QuotaDataItem>> =
+        client.get("/api/data/users", ListSerializer(QuotaDataItem.serializer()), mapOf("start_timestamp" to start, "end_timestamp" to end))
 
     suspend fun quotaData(start: Long, end: Long, username: String? = null, defaultTime: String = "day"): ApiResult<List<QuotaDataItem>> =
         client.get(

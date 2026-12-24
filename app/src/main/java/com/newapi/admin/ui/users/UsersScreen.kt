@@ -56,6 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.newapi.admin.data.ops.Attention
+import com.newapi.admin.data.ops.RiskKind
+import com.newapi.admin.data.ops.UserRisk
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.TextButton
 import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.AdminUser
@@ -89,6 +94,9 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
     val state by vm.state.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val groups by vm.groups.collectAsStateWithLifecycle()
+    val usage by vm.usage.collectAsStateWithLifecycle()
+    val risks by vm.risks.collectAsStateWithLifecycle()
+    var allRisks by remember { mutableStateOf(false) }
     val me = Graph.store.current.user
     var quotaTarget by remember { mutableStateOf<AdminUser?>(null) }
     var editTarget by remember { mutableStateOf<AdminUser?>(null) }
@@ -121,7 +129,7 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
                     scrollBehavior = scrollBehavior,
                 )
                 FilterStrip {
-                    MenuChip(UserSort.entries.map { it to it.label }, filter.sort, vm::setSort, active = filter.sort != UserSort.NEWEST)
+                    MenuChip(UserSort.entries.map { it to it.label }, filter.sort, vm::setSort, active = filter.sort != UserSort.TODAY)
                     PickerChip(
                         filter.group.ifEmpty { "分组" }, active = filter.group.isNotEmpty(),
                         onClick = { pickGroup = true }, onClear = { vm.setGroup("") },
@@ -140,6 +148,18 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
             modifier = Modifier.padding(padding),
             listState = listState,
             emptyText = "没有找到用户",
+            // Opening the tab shows who needs attention today before any search or filter.
+            header = if (!filter.isDefault || risks.isEmpty() || state.items.isEmpty()) null else ({
+                item(key = "attention") { SectionTitle("需要关注 · ${risks.size} 位") }
+                items(if (allRisks) risks else risks.take(RISKS_SHOWN), key = { "risk-${it.user.id}" }) { r ->
+                    RiskCard(r, onClick = { editTarget = r.user }, onQuota = { quotaTarget = r.user }, onLogs = { onOpenLogs(r.user.username) })
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (risks.size > RISKS_SHOWN) item(key = "attention-more") {
+                    TextButton(onClick = { allRisks = !allRisks }) { Text(if (allRisks) "收起" else "展开其余 ${risks.size - RISKS_SHOWN} 位") }
+                }
+                item(key = "everyone") { SectionTitle(if (usage != null) "全部用户 · 今日消费多的在前" else "全部用户") }
+            }),
         ) {
             if (reserved.isNotEmpty()) {
                 item(key = "reserved") {
@@ -150,6 +170,7 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
             items(regular, key = { it.id }) { u ->
                 UserCard(
                     user = u,
+                    today = usage?.let { it[u.username]?.today ?: 0 },
                     isSelf = me?.id == u.id,
                     canManage = (me?.role ?: 0) > u.role || (me?.isRoot == true && u.role < UserRole.ROOT),
                     isRoot = me?.isRoot == true,
@@ -222,6 +243,8 @@ private fun ReservedUsersCard(users: List<AdminUser>, expanded: Boolean, onToggl
 @Composable
 private fun UserCard(
     user: AdminUser,
+    /** Spent today in raw quota; null where the site keeps no usage per user. */
+    today: Long?,
     isSelf: Boolean,
     canManage: Boolean,
     isRoot: Boolean,
@@ -278,10 +301,43 @@ private fun UserCard(
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth().padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KeyValue("余额", Format.quota(user.quota), Modifier.weight(1f), valueColor = if (user.quota <= 0) StatusColors.bad else MaterialTheme.colorScheme.onSurface)
+                if (today != null) KeyValue("今日", Format.quota(today), Modifier.weight(1f), valueColor = if (today > 0) MaterialTheme.colorScheme.primary else muted)
+                else KeyValue("请求", Format.number(user.request_count), Modifier.weight(1f))
                 KeyValue("已用", Format.quota(user.used_quota), Modifier.weight(1f))
-                KeyValue("请求", Format.number(user.request_count), Modifier.weight(1f))
                 KeyValue("最近登录", Format.relative(user.last_login_at ?: 0), Modifier.weight(1f))
             }
+        }
+    }
+}
+
+private const val RISKS_SHOWN = 5
+
+/** One user that needs attention, with the numbers behind the verdict and the top-up one tap away. */
+@Composable
+private fun RiskCard(risk: UserRisk, onClick: () -> Unit, onQuota: () -> Unit, onLogs: () -> Unit) {
+    val user = risk.user
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(user.username, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    risk.kinds.forEach { kind ->
+                        when (kind) {
+                            RiskKind.NEGATIVE, RiskKind.EMPTY -> BadChip(kind.label)
+                            RiskKind.RUNNING_OUT -> WarnChip(Attention.daysLeft(risk.daysLeft))
+                            RiskKind.SPIKE -> InfoChip(risk.spikeFactor?.let { "今日是平时的 ${String.format(java.util.Locale.US, "%.0f", it)} 倍" } ?: "此前一周没有消费")
+                        }
+                    }
+                    if (!user.remark.isNullOrBlank()) StatusChip(user.remark, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f))
+                }
+                Text(
+                    "余额 ${Format.quota(user.quota)} · 今日 ${Format.quota(risk.usage.today)} · 近一周日均 ${Format.quota(risk.dailyBurn.toLong())}",
+                    style = MaterialTheme.typography.bodySmall, color = muted,
+                )
+            }
+            IconButton(onClick = onLogs, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.ReceiptLong, contentDescription = "查看日志", tint = muted, modifier = Modifier.size(20.dp)) }
+            IconButton(onClick = onQuota, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.AddCard, contentDescription = "充值", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
         }
     }
 }

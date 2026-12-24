@@ -6,10 +6,11 @@ import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.model.AdminUser
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.data.model.UserRole
+import com.newapi.admin.data.ops.UserRisk
+import com.newapi.admin.data.ops.UserRisks
+import com.newapi.admin.data.ops.UserUsage
 import com.newapi.admin.ui.common.PagedViewModel
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import com.newapi.admin.ui.common.StepUp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,14 +23,15 @@ import kotlinx.serialization.json.put
 enum class UserScope(val label: String) { ALL("全部"), DISABLED("已禁用"), NO_BALANCE("余额用尽"), ADMIN("管理员") }
 
 enum class UserSort(val label: String) {
-    NEWEST("最新注册"), LAST_LOGIN("最近登录"), USED("已用最多"), BALANCE_DESC("余额最多"), BALANCE_ASC("余额最少"), REQUESTS("请求最多"),
+    /** The default: whoever is spending today comes first. Falls back to the newest where the site keeps no usage. */
+    TODAY("今日消费最多"), NEWEST("最新注册"), LAST_LOGIN("最近登录"), USED("已用最多"), BALANCE_DESC("余额最多"), BALANCE_ASC("余额最少"), REQUESTS("请求最多"),
 }
 
 data class UserFilter(
     val keyword: String = "",
     val scope: UserScope = UserScope.ALL,
     val group: String = "",
-    val sort: UserSort = UserSort.NEWEST,
+    val sort: UserSort = UserSort.TODAY,
 ) {
     val isDefault: Boolean get() = copy(keyword = keyword.trim()) == UserFilter()
 }
@@ -41,14 +43,17 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     private val _groups = MutableStateFlow<List<String>>(emptyList())
     val groups: StateFlow<List<String>> = _groups
 
-    /**
-     * Full user list behind search, filters and sorting: the server cannot match remarks, so everything but the plain
-     * list is evaluated on the device.
-     */
-    private var allUsers: List<AdminUser>? = null
-    private var allUsersLoadedAt = 0L
-    private var allUsersJob: Deferred<ApiResult<List<AdminUser>>>? = null
+    /** What each user spent lately, by user name; null where the site keeps no such data. */
+    private val _usage = MutableStateFlow<Map<String, UserUsage>?>(null)
+    val usage: StateFlow<Map<String, UserUsage>?> = _usage
+
+    /** Users in debt, running dry or spending unusually much, found without anyone having to follow them. */
+    private val _risks = MutableStateFlow<List<UserRisk>>(emptyList())
+    val risks: StateFlow<List<UserRisk>> = _risks
+
     private var searchJob: Job? = null
+    private var forceReload = false
+    private var truncationTold = false
 
     init {
         refresh()
@@ -57,46 +62,34 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
 
     override fun keyOf(item: AdminUser): Any = item.id
 
+    /**
+     * Search, filters and sorting run on the device over the whole user list: the server cannot match remarks and
+     * knows nothing of today's spending. Only a site without usage data gets the plain server-paged list.
+     */
     override suspend fun fetch(page: Int): ApiResult<Paged<AdminUser>> {
         val f = _filter.value
-        if (f.isDefault) return service.users(page, pageSize, sortBy = "id", sortOrder = "desc")
-        val all = when (val r = loadAllUsers()) {
+        val force = page == 1 && forceReload.also { forceReload = false }
+        val usage = if (page == 1) Graph.ops.usage(force)?.byUser.also { _usage.value = it } else _usage.value
+        if (f.isDefault && usage == null) return service.users(page, pageSize, sortBy = "id", sortOrder = "desc")
+        val all = when (val r = Graph.ops.allUsers(force)) {
             is ApiResult.Ok -> r.data
             is ApiResult.Err -> return r
         }
-        val hits = select(all, f)
+        if (Graph.ops.usersTruncated && !truncationTold) {
+            truncationTold = true
+            Graph.notify("用户过多，仅在最近注册的 ${all.size} 个用户中查找")
+        }
+        if (page == 1) refreshRisks()
+        val hits = select(all, f, usage.orEmpty())
         return ApiResult.Ok(Paged(items = hits.drop((page - 1) * pageSize).take(pageSize), total = hits.size, page = page, page_size = pageSize))
     }
 
-    /** Shared between searches, so typing another letter never restarts a download that is already running. */
-    private suspend fun loadAllUsers(): ApiResult<List<AdminUser>> {
-        val cached = allUsers
-        if (cached != null && System.currentTimeMillis() - allUsersLoadedAt < 120_000) return ApiResult.Ok(cached)
-        val running = allUsersJob?.takeIf { it.isActive } ?: viewModelScope.async { downloadAllUsers() }.also { allUsersJob = it }
-        return running.await()
+    /** Cheap once the user list and the usage are cached, so it also runs after a top-up to drop the user from the list. */
+    private fun refreshRisks() {
+        viewModelScope.launch { Graph.ops.risks()?.let { _risks.value = it } }
     }
 
-    private suspend fun downloadAllUsers(): ApiResult<List<AdminUser>> {
-        val out = mutableListOf<AdminUser>()
-        var page = 1
-        while (page <= 100) {
-            when (val r = service.users(page, 100, sortBy = "id", sortOrder = "desc")) {
-                is ApiResult.Ok -> {
-                    out += r.data.items
-                    if (r.data.items.isEmpty() || out.size >= r.data.total) break
-                    page++
-                }
-                is ApiResult.Err -> return r
-            }
-        }
-        if (page > 100) Graph.notify("用户过多，仅在最近注册的 ${out.size} 个用户中查找")
-        val users = out.distinctBy { it.id }
-        allUsers = users
-        allUsersLoadedAt = System.currentTimeMillis()
-        return ApiResult.Ok(users)
-    }
-
-    private fun select(all: List<AdminUser>, f: UserFilter): List<AdminUser> {
+    private fun select(all: List<AdminUser>, f: UserFilter, usage: Map<String, UserUsage>): List<AdminUser> {
         val needle = f.keyword.trim()
         fun String?.hit() = this?.contains(needle, ignoreCase = true) == true
         val hits = all.filter { u ->
@@ -110,6 +103,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
                 (needle.isEmpty() || u.remark.hit() || u.display_name.hit() || u.username.hit() || u.email.hit() || u.id.toString() == needle.removePrefix("#"))
         }
         val sorted = when (f.sort) {
+            UserSort.TODAY -> UserRisks.byTodaySpend(hits, usage)
             UserSort.NEWEST -> hits.sortedByDescending { it.id }
             UserSort.LAST_LOGIN -> hits.sortedByDescending { it.last_login_at ?: 0 }
             UserSort.USED -> hits.sortedByDescending { it.used_quota }
@@ -133,7 +127,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     fun setSort(v: UserSort) { _filter.update { it.copy(sort = v) }; search() }
 
     /** Pull-to-refresh: also drops the cached full list. */
-    fun reload() { allUsersLoadedAt = 0; refresh(silent = true) }
+    fun reload() { forceReload = true; refresh(silent = true) }
 
     private fun notifyError(r: ApiResult.Err) {
         if (r.code != StepUp.CANCELLED) Graph.notify(r.message)
@@ -162,7 +156,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
         viewModelScope.launch {
             val context = buildJsonObject { put("user_id", u.id) }
             when (val r = StepUp.run("admin.user.delete", context, "删除 ${u.username}") { proof -> service.manageUser(u.id, "delete", proof) }) {
-                is ApiResult.Ok -> { removeItem { it.id == u.id }; allUsers = allUsers?.filterNot { it.id == u.id }; Graph.notify("已删除 ${u.username}") }
+                is ApiResult.Ok -> { removeItem { it.id == u.id }; Graph.ops.dropUser(u.id); refreshRisks(); Graph.notify("已删除 ${u.username}") }
                 is ApiResult.Err -> notifyError(r)
             }
         }
@@ -183,7 +177,8 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     }
 
     private fun patchCache(id: Int, transform: (AdminUser) -> AdminUser) {
-        allUsers = allUsers?.map { if (it.id == id) transform(it) else it }
+        Graph.ops.patchUser(id, transform)
+        refreshRisks()
     }
 
     /**

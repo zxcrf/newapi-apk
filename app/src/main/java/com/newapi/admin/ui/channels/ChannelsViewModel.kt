@@ -7,6 +7,8 @@ import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.data.model.UpstreamRateSummary
+import com.newapi.admin.data.ops.ChannelTraffic
+import com.newapi.admin.data.ops.byChannel
 import com.newapi.admin.ui.common.PagedViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -23,7 +25,16 @@ data class ChannelFilter(
     val group: String = "",
     val sortBy: String = "priority",
     val sortOrder: String = "desc",
-)
+) {
+    /** Nothing narrows the list, so the channels that need attention can be pinned above it. */
+    val isUnfiltered: Boolean get() = keyword.isBlank() && status.isEmpty() && type == null && group.isEmpty()
+}
+
+/** Channels that need the operator: switched off by the server, or doing badly on real traffic. */
+data class ChannelAttention(val autoDisabled: List<Channel> = emptyList(), val traffic: Map<Int, ChannelTraffic> = emptyMap()) {
+    val troubled: List<ChannelTraffic>
+        get() = autoDisabled.map { it.id }.toSet().let { off -> traffic.values.filter { it.troubled && it.channelId !in off }.sortedByDescending { it.failurePct } }
+}
 
 data class ChannelTestState(val channelId: Int, val running: Boolean, val ok: Boolean? = null, val message: String = "", val seconds: Double = 0.0)
 
@@ -38,6 +49,8 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
     /** Fork profit control: cost basis and failing groups per channel id (empty when unavailable). */
     private val _costs = MutableStateFlow<Map<Int, UpstreamRateSummary>>(emptyMap())
     val costs: StateFlow<Map<Int, UpstreamRateSummary>> = _costs
+    private val _attention = MutableStateFlow(ChannelAttention())
+    val attention: StateFlow<ChannelAttention> = _attention
 
     init {
         refresh()
@@ -47,8 +60,18 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
     override fun keyOf(item: Channel): Any = item.id
 
     override suspend fun fetch(page: Int): ApiResult<Paged<Channel>> {
-        if (page == 1) viewModelScope.launch {
-            service.upstreamRateSummaries().getOrNull()?.let { list -> _costs.value = list.associateBy { it.channel_id } }
+        if (page == 1) {
+            viewModelScope.launch { service.upstreamRateSummaries().getOrNull()?.let { list -> _costs.value = list.associateBy { it.channel_id } } }
+            viewModelScope.launch {
+                service.channels(1, 100, status = "disabled").getOrNull()?.let { r ->
+                    val auto = r.items.filter { it.status == ChannelStatus.AUTO_DISABLED }.sortedByDescending { it.statusTime }
+                    _attention.update { it.copy(autoDisabled = auto) }
+                }
+            }
+            // Fork, root only: how each channel does on real requests, where a group has health routing on.
+            if (Graph.store.current.user?.isRoot == true) viewModelScope.launch {
+                service.channelHealth().getOrNull()?.let { h -> _attention.update { it.copy(traffic = if (h.enabled) h.byChannel() else emptyMap()) } }
+            }
         }
         val f = _filter.value
         return if (f.keyword.isBlank()) {
@@ -97,6 +120,7 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
             when (val r = service.updateChannelStatus(c.id, target)) {
                 is ApiResult.Ok -> {
                     replaceItem({ it.id == c.id }) { it.copy(status = target) }
+                    _attention.update { a -> a.copy(autoDisabled = a.autoDisabled.filterNot { it.id == c.id }) }
                     Graph.notify(if (target == ChannelStatus.ENABLED) "已启用 ${c.name}" else "已禁用 ${c.name}")
                 }
                 is ApiResult.Err -> Graph.notify(r.message)
@@ -137,7 +161,11 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
     fun delete(c: Channel) {
         viewModelScope.launch {
             when (val r = service.deleteChannel(c.id)) {
-                is ApiResult.Ok -> { removeItem { it.id == c.id }; Graph.notify("已删除渠道 ${c.name}") }
+                is ApiResult.Ok -> {
+                    removeItem { it.id == c.id }
+                    _attention.update { a -> a.copy(autoDisabled = a.autoDisabled.filterNot { it.id == c.id }) }
+                    Graph.notify("已删除渠道 ${c.name}")
+                }
                 is ApiResult.Err -> Graph.notify(r.message)
             }
         }

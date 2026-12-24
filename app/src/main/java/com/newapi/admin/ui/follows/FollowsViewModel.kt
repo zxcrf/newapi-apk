@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.FollowedUser
+import com.newapi.admin.data.TopUpAgreement
 import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.api.NewApiService
 import com.newapi.admin.data.model.AdminUser
@@ -49,7 +50,12 @@ data class FollowCard(
     val usage: Usage? = null,
     val loading: Boolean = true,
     val error: String? = null,
+    val agreement: TopUpAgreement? = null,
+    val toppingUp: Boolean = false,
 ) {
+    /** The agreement, when the balance has dropped below its line and the agreed top-up is owed. */
+    val due: TopUpAgreement? get() = agreement?.takeIf { a -> user != null && a.isDue(user.quota) }
+
     /** No daily data although there was spend today: the data dashboard is off or has not caught up, so 7-day figures are unknown, not 0. */
     val usageMissing: Boolean get() = usage?.count == 0L && (todayQuota ?: 0) > 0
     val weekQuota: Long? get() = usage?.quota?.takeUnless { usageMissing }
@@ -69,10 +75,10 @@ data class FollowCard(
 }
 
 enum class FollowSort(val label: String) {
-    URGENT("快用完"), BALANCE("余额少"), TODAY("今日消费"), WEEK("7天消费"), ADDED("关注顺序");
+    URGENT("快用完"), BALANCE("余额少"), TODAY("今日"), WEEK("7天"), ADDED("关注顺序");
 
     fun apply(cards: List<FollowCard>): List<FollowCard> = when (this) {
-        URGENT -> cards.sortedWith(compareBy({ if (it.isOut) 0.0 else it.daysLeft ?: Double.MAX_VALUE }, { it.user?.quota ?: Long.MAX_VALUE }))
+        URGENT -> cards.sortedWith(compareBy({ it.due == null }, { if (it.isOut) 0.0 else it.daysLeft ?: Double.MAX_VALUE }, { it.user?.quota ?: Long.MAX_VALUE }))
         BALANCE -> cards.sortedBy { it.user?.quota ?: Long.MAX_VALUE }
         TODAY -> cards.sortedByDescending { it.todayQuota ?: -1 }
         WEEK -> cards.sortedByDescending { it.weekQuota ?: -1 }
@@ -128,8 +134,13 @@ class FollowsViewModel : ViewModel() {
         viewModelScope.launch {
             follows.followed.collect { list ->
                 val known = _state.value.cards.associateBy { it.followed.id }
-                _state.update { s -> s.copy(cards = list.map { known[it.id] ?: FollowCard(it) }) }
+                _state.update { s -> s.copy(cards = list.map { known[it.id] ?: FollowCard(it, agreement = follows.currentAgreements[it.id]) }) }
                 list.filter { it.id !in known }.forEach { launch { load(it.id) } }
+            }
+        }
+        viewModelScope.launch {
+            follows.agreements.collect { all ->
+                _state.update { s -> s.copy(cards = s.cards.map { it.copy(agreement = all[it.followed.id]) }) }
             }
         }
     }
@@ -151,6 +162,42 @@ class FollowsViewModel : ViewModel() {
     fun unfollow(card: FollowCard) {
         follows.unfollow(card.followed.id)
         Graph.notify("已取消关注 ${card.name}")
+    }
+
+    fun setAgreement(card: FollowCard, agreement: TopUpAgreement?) {
+        follows.setAgreement(card.followed.id, agreement)
+        Graph.notify(if (agreement == null) "已删除 ${card.name} 的充值约定" else "已保存 ${card.name} 的充值约定")
+    }
+
+    /**
+     * Adds the agreed amount. The balance on screen may be old, so it is read again first: if someone already
+     * topped the user up, nothing is added twice.
+     */
+    fun topUpAgreed(card: FollowCard) {
+        val id = card.followed.id
+        val agreement = card.agreement ?: return
+        if (_state.value.cards.firstOrNull { it.followed.id == id }?.toppingUp != false) return
+        edit(id) { it.copy(toppingUp = true) }
+        viewModelScope.launch {
+            try {
+                when (val fresh = service.user(id)) {
+                    is ApiResult.Err -> Graph.notify("没有充值，无法确认当前余额：${fresh.message}")
+                    is ApiResult.Ok -> if (agreement.isDue(fresh.data.quota)) {
+                        when (val r = service.adjustUserQuota(id, "add", agreement.topUp)) {
+                            is ApiResult.Ok -> Graph.notify("已给 ${card.name} 充值 ${Format.quota(agreement.topUp)}")
+                            // The request may have reached the server even so; the reload below shows the real balance.
+                            is ApiResult.Err -> Graph.notify("充值 ${card.name} 出错，请核对余额：${r.message}")
+                        }
+                        load(id)
+                    } else {
+                        edit(id) { it.copy(user = fresh.data) }
+                        Graph.notify("没有充值：${card.name} 的余额已是 ${Format.quota(fresh.data.quota)}，不低于约定")
+                    }
+                }
+            } finally {
+                edit(id) { it.copy(toppingUp = false) }
+            }
+        }
     }
 
     fun adjustQuota(user: AdminUser, mode: String, value: Long) {

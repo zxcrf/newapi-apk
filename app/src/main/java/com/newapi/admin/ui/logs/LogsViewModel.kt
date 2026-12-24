@@ -94,6 +94,12 @@ data class LogPickerData(
     val groups: List<String> = emptyList(),
 )
 
+/**
+ * Where the errors of the selected range pile up. [total] counts them all; the rankings come from the newest
+ * [sample] rows, which is what matters while something is going wrong.
+ */
+data class ErrorDigest(val total: Int, val sample: Int, val channels: List<Triple<Int, String, Int>>, val models: List<Pair<String, Int>>)
+
 class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
     private val service = Graph.service
     private val _filter = MutableStateFlow(LogFilter())
@@ -101,7 +107,11 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
     private val _stat = MutableStateFlow<LogStat?>(null)
     val stat: StateFlow<LogStat?> = _stat
 
+    private val _errors = MutableStateFlow<ErrorDigest?>(null)
+    val errors: StateFlow<ErrorDigest?> = _errors
+
     private var statJob: Job? = null
+    private var errorsJob: Job? = null
     private val _pickerData = MutableStateFlow(LogPickerData())
     val pickerData: StateFlow<LogPickerData> = _pickerData
     private val _pickerLoading = MutableStateFlow(false)
@@ -120,7 +130,7 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
             val groups = async { service.groups().getOrNull() }
             // Users of the last week, biggest spenders first: those are the ones worth filtering by.
             val users = async {
-                service.quotaData(now - 7 * 86400, now + 60).getOrNull()
+                service.usageByUser(now - 7 * 86400, now + 60).getOrNull()
                     ?.filter { it.username.isNotBlank() }?.groupBy { it.username }
                     ?.entries?.sortedByDescending { (_, rows) -> rows.sumOf { it.quota } }?.map { it.key }
             }
@@ -173,12 +183,25 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
             statJob?.cancel()
             if (category != null) _stat.value = null
             else statJob = viewModelScope.launch { _stat.value = service.logStat(q).getOrNull() }
+            errorsJob?.cancel()
+            if (category != null || q.type !in listOf(LogType.ALL, LogType.CONSUME, LogType.ERROR)) _errors.value = null
+            else errorsJob = viewModelScope.launch { _errors.value = digest(q) }
         }
         if (category != null) {
             return service.auditLogs(category, q.username, q.startTimestamp, q.endTimestamp, q.requestId, page, pageSize)
                 .map { p -> Paged(items = p.items.map { it.toLogEntry(q.type) }, total = p.total, page = p.page, page_size = p.page_size) }
         }
         return service.logs(q, page, pageSize)
+    }
+
+    private suspend fun digest(q: NewApiService.LogQuery): ErrorDigest? {
+        val page = service.logs(q.copy(type = LogType.ERROR), 1, ERROR_SAMPLE).getOrNull() ?: return null
+        if (page.total == 0) return null
+        val channels = page.items.filter { it.channel > 0 }.groupBy { it.channel }
+            .map { (id, rows) -> Triple(id, rows.firstNotNullOfOrNull { it.channel_name?.ifBlank { null } } ?: "#$id", rows.size) }
+            .sortedByDescending { it.third }.take(3)
+        val models = page.items.filter { it.model_name.isNotBlank() }.groupingBy { it.model_name }.eachCount().toList().sortedByDescending { it.second }.take(3)
+        return ErrorDigest(page.total, page.items.size, channels, models)
     }
 
     /** Draft edited inside the filter sheet; committed with [applyDraft]. */
@@ -213,3 +236,5 @@ private fun AuditLog.toLogEntry(type: Int): LogEntry {
         username = username, ip = ip, request_id = request_id, other = details.toString(),
     )
 }
+
+private const val ERROR_SAMPLE = 100
