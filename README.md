@@ -31,7 +31,7 @@
 > 能互相覆盖安装。如果你会长期使用本应用，建议改用下方的私有签名并重新安装一次。
 
 GitHub Actions（`.github/workflows/android.yml`）在每次推送时构建 debug 与 release APK 并作为构建产物上传；
-推送 `v*` 标签会自动创建 Release 并附带 APK。CI 构建的 `versionCode` 为 `100 + 运行序号`，版本名形如 `1.0.2+build.N`，
+推送 `v*` 标签会自动创建 Release 并附带 APK。CI 构建的 `versionCode` 为 `200 + 运行序号`，版本名形如 `1.0.2+build.N`，
 因此任何较新的构建都可以直接覆盖安装较旧的构建。
 
 ### 服务端接口注意事项
