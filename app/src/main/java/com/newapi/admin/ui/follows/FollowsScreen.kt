@@ -133,7 +133,7 @@ private fun Summary(cards: List<FollowCard>) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             SummaryCell("余额合计", totalOf(cards) { it.user?.quota }, Modifier.weight(1f))
             SummaryCell("今日消费", totalOf(cards) { it.todayQuota }, Modifier.weight(1f))
-            SummaryCell("近7天", totalOf(cards) { it.usage?.quota }, Modifier.weight(1f))
+            SummaryCell("近7天", totalOf(cards) { it.weekQuota }, Modifier.weight(1f))
             SummaryCell("需留意", "$attention 人", Modifier.weight(1f))
         }
     }
@@ -162,11 +162,6 @@ private fun FollowedUserCard(card: FollowCard, onQuota: () -> Unit, onUnfollow: 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(card.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    val alias = user?.let { u -> u.remark?.ifBlank { null } ?: u.display_name.takeIf { it.isNotBlank() && it != u.username } }
-                    if (alias != null) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(alias, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    }
                     Spacer(Modifier.width(6.dp))
                     when {
                         user != null && !user.isEnabled -> BadChip("已禁用")
@@ -187,17 +182,18 @@ private fun FollowedUserCard(card: FollowCard, onQuota: () -> Unit, onUnfollow: 
             Row(Modifier.fillMaxWidth().padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 KeyValue("余额", quotaOrDash(user?.quota), Modifier.weight(1f), valueColor = balanceColor)
                 KeyValue("今日消费", quotaOrDash(card.todayQuota), Modifier.weight(1f))
-                KeyValue("近7天", quotaOrDash(card.usage?.quota), Modifier.weight(1f))
+                KeyValue("近7天", quotaOrDash(card.weekQuota), Modifier.weight(1f))
                 KeyValue("预计可用", daysLeftLabel(card), Modifier.weight(1f), valueColor = balanceColor)
             }
             val line = listOfNotNull(
+                user?.let { u -> u.remark?.ifBlank { null } ?: u.display_name.takeIf { it.isNotBlank() && it != u.username } },
                 user?.let { "分组 ${it.group}" },
                 card.rpm?.takeIf { it > 0 }?.let { "正在使用 $it RPM" },
                 card.usage?.let { u -> if (u.lastActiveHour > 0) "最近使用 ${lastActiveLabel(u.lastActiveHour)}" else null },
             ).joinToString(" · ")
             if (line.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text(line, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp))
+                Text(line, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp))
             }
             when {
                 card.error != null -> Notice(card.error, MaterialTheme.colorScheme.error)
@@ -222,7 +218,7 @@ private fun Details(user: AdminUser, card: FollowCard) {
         Spacer(Modifier.height(10.dp))
         if (usage.count == 0L) {
             Text(
-                if ((card.todayQuota ?: 0) > 0) "暂无按天统计：站点可能未开启数据看板，或数据还没汇总。" else "近 7 天没有使用记录。",
+                if (card.usageMissing) "暂无按天统计：站点可能未开启数据看板，或数据还没汇总。" else "近 7 天没有使用记录。",
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
             return@Column

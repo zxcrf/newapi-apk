@@ -50,6 +50,10 @@ data class FollowCard(
     val loading: Boolean = true,
     val error: String? = null,
 ) {
+    /** No daily data although there was spend today: the data dashboard is off or has not caught up, so 7-day figures are unknown, not 0. */
+    val usageMissing: Boolean get() = usage?.count == 0L && (todayQuota ?: 0) > 0
+    val weekQuota: Long? get() = usage?.quota?.takeUnless { usageMissing }
+
     val name: String get() = user?.username ?: followed.username
 
     /** How long the balance lasts at the recent pace; null when unknown or when there was no spend. */
@@ -71,7 +75,7 @@ enum class FollowSort(val label: String) {
         URGENT -> cards.sortedWith(compareBy({ if (it.isOut) 0.0 else it.daysLeft ?: Double.MAX_VALUE }, { it.user?.quota ?: Long.MAX_VALUE }))
         BALANCE -> cards.sortedBy { it.user?.quota ?: Long.MAX_VALUE }
         TODAY -> cards.sortedByDescending { it.todayQuota ?: -1 }
-        WEEK -> cards.sortedByDescending { it.usage?.quota ?: -1 }
+        WEEK -> cards.sortedByDescending { it.weekQuota ?: -1 }
         ADDED -> cards
     }
 }
