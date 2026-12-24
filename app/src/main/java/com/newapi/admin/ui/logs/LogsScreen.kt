@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.LogEntry
 import com.newapi.admin.data.model.LogType
@@ -107,6 +110,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
     val draft by vm.draft.collectAsStateWithLifecycle()
     val pickerData by vm.pickerData.collectAsStateWithLifecycle()
     val pickerLoading by vm.pickerLoading.collectAsStateWithLifecycle()
+    val hidden by Graph.logPrivacy.hidden.collectAsStateWithLifecycle()
     var showSheet by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<LogField?>(null) }
     val openSheet = { vm.openDraft(); showSheet = true }
@@ -133,7 +137,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                             stat?.let { st ->
                                 Spacer(Modifier.width(12.dp))
                                 Text(
-                                    "${Format.quota(st.quota)} · ${st.rpm} RPM · ${Format.number(st.tpm)} TPM",
+                                    "${if (hidden) MASK else Format.quota(st.quota)} · ${st.rpm} RPM · ${Format.number(st.tpm)} TPM",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
@@ -141,8 +145,11 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                         }
                     },
                     actions = {
-                        IconButton(onClick = openSheet) { Icon(Icons.Default.Tune, contentDescription = "全部筛选条件") }
-                        IconButton(onClick = { vm.refresh(silent = true) }) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
+                        IconButton(onClick = Graph.logPrivacy::toggle, modifier = Modifier.size(40.dp)) {
+                            Icon(if (hidden) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = if (hidden) "显示敏感信息" else "隐藏敏感信息")
+                        }
+                        IconButton(onClick = openSheet, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Tune, contentDescription = "全部筛选条件") }
+                        IconButton(onClick = { vm.refresh(silent = true) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
                     },
                 )
                 FilterStrip {
@@ -161,7 +168,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                     filter.fields.sortedBy { filter[it].isBlank() }.forEach { field ->
                         val value = filter[field]
                         PickerChip(
-                            if (value.isBlank()) field.label else if (field == LogField.CHANNEL) "渠道 #$value" else value,
+                            if (value.isBlank()) field.label else if (field == LogField.CHANNEL) "渠道 #$value" else field.shown(value, hidden).let { if (it == MASK) "${field.label} $it" else it },
                             active = value.isNotBlank(), onClick = { picking = field }, onClear = { vm.edit { it.with(field, "") } },
                         )
                     }
@@ -179,10 +186,10 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             modifier = Modifier.padding(padding),
             listState = listState,
             emptyText = "该条件下没有日志",
-            header = errors?.let { digest -> { item(key = "errors") { ErrorDigestCard(digest, filter, onFilter = vm::edit) } } },
+            header = errors?.let { digest -> { item(key = "errors") { ErrorDigestCard(digest, filter, hidden, onFilter = vm::edit) } } },
         ) {
             items(state.items, key = { it.id }) { log ->
-                LogCard(log, onFilter = vm::edit)
+                LogCard(log, hidden, onFilter = vm::edit)
                 Spacer(Modifier.height(4.dp))
             }
         }
@@ -197,6 +204,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
     if (showSheet) {
         LogFilterSheet(
             draft = draft,
+            hidden = hidden,
             onEdit = vm::editDraft,
             onReset = vm::resetDraft,
             onApply = { vm.applyDraft(); showSheet = false },
@@ -258,6 +266,7 @@ private fun LogFieldPicker(
 @Composable
 private fun LogFilterSheet(
     draft: LogFilter,
+    hidden: Boolean,
     onEdit: ((LogFilter) -> LogFilter) -> Unit,
     onReset: () -> Unit,
     onApply: () -> Unit,
@@ -305,7 +314,7 @@ private fun LogFilterSheet(
         // The request id takes the free cell next to the last (odd) field.
         draft.fields.chunked(2).forEach { pair ->
             Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { field -> PickerField(field.label, draft[field], onClick = { picking = field }, modifier = Modifier.weight(1f)) }
+                pair.forEach { field -> PickerField(field.label, field.shown(draft[field], hidden), onClick = { picking = field }, modifier = Modifier.weight(1f)) }
                 if (pair.size == 1) {
                     OutlinedTextField(draft.requestId, { v -> onEdit { it.copy(requestId = v) } }, label = { Text("请求 ID") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
@@ -362,11 +371,16 @@ private fun LogFilterSheet(
     }
 }
 
+/** A condition's value as shown on the page; models and channel ids are not sensitive. */
+private fun LogField.shown(value: String, hidden: Boolean): String =
+    if (hidden && value.isNotBlank() && this != LogField.MODEL && this != LogField.CHANNEL) MASK else value
+
 private val hhmm: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val ymd: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
 @Composable
-fun LogCard(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
+fun LogCard(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
+    val log = remember(entry, hidden) { if (hidden) entry.masked() else entry }
     var expanded by remember(log.id) { mutableStateOf(false) }
     val isUsage = log.type == LogType.CONSUME || log.type == LogType.ERROR
     val isError = log.type == LogType.ERROR
@@ -443,7 +457,7 @@ fun LogCard(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
             if (expanded) {
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider()
-                OnlyThisRow(log, onFilter)
+                OnlyThisRow(entry, onFilter)
                 if (log.content.isNotBlank()) {
                     Surface(
                         color = if (isError) StatusColors.badContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -496,7 +510,8 @@ fun LogCard(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
                         DetailLine("流结束", extra.streamEnd)
                     }
                 }
-                val extra = parseOther(log.other)
+                // Free-form metadata can name anyone, so it is left out as a whole while names are hidden.
+                val extra = if (hidden) emptyList() else parseOther(log.other)
                 if (extra.isNotEmpty()) {
                     DetailSection("附加信息") {
                         extra.forEach { (k, v) -> DetailLine(otherLabel(k), v, mono = k !in prettyKeys) }
@@ -590,12 +605,11 @@ private fun trim(v: Double): String = if (v == v.toLong().toDouble()) v.toLong()
 private fun groupDigits(n: Long): String = String.format(java.util.Locale.US, "%,d", n)
 
 @Composable
-private fun frtColor(seconds: Double): Color = when {
-    seconds <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-    seconds <= 1.0 -> StatusColors.ok
-    seconds <= 3.0 -> MaterialTheme.colorScheme.onSurface
-    seconds <= 8.0 -> StatusColors.warn
-    else -> StatusColors.bad
+private fun frtColor(seconds: Double): Color = when (FirstTokenPace.of(seconds)) {
+    FirstTokenPace.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+    FirstTokenPace.FINE -> legible(StatusColors.ok)
+    FirstTokenPace.SLOW -> legible(Color(0xFFCA8A04))
+    FirstTokenPace.BAD -> legible(StatusColors.bad)
 }
 
 @Composable
@@ -647,8 +661,9 @@ private fun compactTokens(n: Long): String = when {
     else -> String.format(java.util.Locale.US, "%.2fM", n / 1_000_000.0)
 }
 
+/** Whole seconds are rounded up, so a figure never reads "10s" or "30s" while its colour says it is over the limit. */
 private fun fmtSeconds(seconds: Double): String =
-    if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${seconds.toLong()}s"
+    if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${kotlin.math.ceil(seconds).toLong()}s"
 
 /** Colours used consistently for the same kind of field across list rows and detail lines. */
 private object FieldColors {
@@ -725,7 +740,7 @@ private fun parseOther(other: String): List<Pair<String, String>> = try {
 
 /** Errors of the selected range at a glance: how many, and which channels and models they pile up on. */
 @Composable
-private fun ErrorDigestCard(digest: ErrorDigest, filter: LogFilter, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
+private fun ErrorDigestCard(digest: ErrorDigest, filter: LogFilter, hidden: Boolean, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
     val bad = legible(StatusColors.bad)
     Card(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -739,7 +754,7 @@ private fun ErrorDigestCard(digest: ErrorDigest, filter: LogFilter, onFilter: ((
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (filter.type != LogType.ERROR) AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR) } }, label = { Text("只看错误") })
                 if (filter.channel.isBlank()) digest.channels.forEach { (id, name, count) ->
-                    AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, channel = id.toString()) } }, label = { Text("渠道 $name ×$count") })
+                    AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, channel = id.toString()) } }, label = { Text(if (hidden) "渠道 #$id ×$count" else "渠道 $name ×$count") })
                 }
                 if (filter.modelName.isBlank()) digest.models.forEach { (model, count) ->
                     AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, modelName = model) } }, label = { Text("$model ×$count") })
