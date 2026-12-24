@@ -8,6 +8,8 @@ import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.data.model.UpstreamRateSummary
 import com.newapi.admin.ui.common.PagedViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -52,22 +54,51 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
         return if (f.keyword.isBlank()) {
             service.channels(page, pageSize, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null }, sortBy = f.sortBy, sortOrder = f.sortOrder)
         } else {
-            service.searchChannels(f.keyword, page, pageSize, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null })
+            service.searchChannels(f.keyword.trim(), page, pageSize, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null }, sortBy = f.sortBy, sortOrder = f.sortOrder)
         }
     }
 
-    fun setKeyword(v: String) = _filter.update { it.copy(keyword = v) }
-    fun setStatus(v: String) { _filter.update { it.copy(status = v) }; refresh() }
-    fun setType(v: Int?) { _filter.update { it.copy(type = v) }; refresh() }
-    fun setGroup(v: String) { _filter.update { it.copy(group = v) }; refresh() }
-    fun setSort(by: String, order: String) { _filter.update { it.copy(sortBy = by, sortOrder = order) }; refresh() }
-    fun search() = refresh()
+    private var searchJob: Job? = null
+
+    /** Searches while typing, once the user pauses for a moment. */
+    fun setKeyword(v: String) {
+        _filter.update { it.copy(keyword = v) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch { delay(350); refresh() }
+    }
+
+    fun search() { searchJob?.cancel(); refresh() }
+    fun setStatus(v: String) { _filter.update { it.copy(status = v) }; search() }
+    fun setType(v: Int?) { _filter.update { it.copy(type = v) }; search() }
+    fun setGroup(v: String) { _filter.update { it.copy(group = v) }; search() }
+    fun setSort(by: String, order: String) { _filter.update { it.copy(sortBy = by, sortOrder = order) }; search() }
+
+    /** Changes priority and weight from the list, going through the same full update as the edit screen. */
+    fun updateRouting(c: Channel, priority: Long, weight: Int) {
+        viewModelScope.launch {
+            val fresh = when (val r = service.channel(c.id)) {
+                is ApiResult.Ok -> r.data
+                is ApiResult.Err -> { Graph.notify("保存失败：${r.message}"); return@launch }
+            }
+            val form = fresh.toForm().copy(priority = priority.toString(), weight = weight.toString())
+            when (val r = service.updateChannel(form.toUpdateBody(isNew = false))) {
+                is ApiResult.Ok -> {
+                    replaceItem({ it.id == c.id }) { it.copy(priority = priority, weight = weight) }
+                    Graph.notify("${c.name}：优先级 $priority，权重 $weight")
+                }
+                is ApiResult.Err -> Graph.notify(r.message)
+            }
+        }
+    }
 
     fun toggleStatus(c: Channel) {
         val target = if (c.status == ChannelStatus.ENABLED) ChannelStatus.MANUAL_DISABLED else ChannelStatus.ENABLED
         viewModelScope.launch {
             when (val r = service.updateChannelStatus(c.id, target)) {
-                is ApiResult.Ok -> replaceItem({ it.id == c.id }) { it.copy(status = target) }
+                is ApiResult.Ok -> {
+                    replaceItem({ it.id == c.id }) { it.copy(status = target) }
+                    Graph.notify(if (target == ChannelStatus.ENABLED) "已启用 ${c.name}" else "已禁用 ${c.name}")
+                }
                 is ApiResult.Err -> Graph.notify(r.message)
             }
         }

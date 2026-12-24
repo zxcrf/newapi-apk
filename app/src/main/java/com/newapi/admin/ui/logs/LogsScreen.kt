@@ -2,76 +2,71 @@
 
 package com.newapi.admin.ui.logs
 
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DateRangePicker
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.rememberDateRangePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
-import com.newapi.admin.ui.common.SectionTitle
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.Surface
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.FilterListOff
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.newapi.admin.ui.common.CompactTopBar
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.data.Format
@@ -79,12 +74,29 @@ import com.newapi.admin.data.model.LogEntry
 import com.newapi.admin.data.model.LogType
 import com.newapi.admin.ui.common.BadChip
 import com.newapi.admin.ui.common.ChipRow
-import com.newapi.admin.ui.common.InfoChip
+import com.newapi.admin.ui.common.CompactTopBar
+import com.newapi.admin.ui.common.DenseChips
+import com.newapi.admin.ui.common.FilterStrip
+import com.newapi.admin.ui.common.FormSheet
+import com.newapi.admin.ui.common.MenuChip
 import com.newapi.admin.ui.common.OkChip
 import com.newapi.admin.ui.common.PagedList
+import com.newapi.admin.ui.common.PickerChip
+import com.newapi.admin.ui.common.PickerField
+import com.newapi.admin.ui.common.PickerOption
+import com.newapi.admin.ui.common.PickerSheet
+import com.newapi.admin.ui.common.ScrollToTopOnChange
+import com.newapi.admin.ui.common.SectionTitle
 import com.newapi.admin.ui.common.StatusChip
 import com.newapi.admin.ui.common.WarnChip
+import com.newapi.admin.ui.common.legible
 import com.newapi.admin.ui.theme.StatusColors
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun LogsScreen(vm: LogsViewModel = viewModel()) {
@@ -92,24 +104,70 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
     val filter by vm.filter.collectAsStateWithLifecycle()
     val stat by vm.stat.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
+    val pickerData by vm.pickerData.collectAsStateWithLifecycle()
+    val pickerLoading by vm.pickerLoading.collectAsStateWithLifecycle()
     var showSheet by remember { mutableStateOf(false) }
-    val isDefaultFilter = filter == LogFilter()
+    var picking by remember { mutableStateOf<LogField?>(null) }
     val openSheet = { vm.openDraft(); showSheet = true }
 
+    LaunchedEffect(Unit) {
+        LogFilterRequest.pending.collect { request ->
+            if (request != null) { LogFilterRequest.pending.value = null; vm.edit { request } }
+        }
+    }
+
+    val listState = rememberLazyListState()
+    ScrollToTopOnChange(listState, filter.toString())
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            CompactTopBar(
-                scrollBehavior = scrollBehavior,
-                title = { Text(if (state.total > 0) "日志 (${state.total})" else "日志") },
-                actions = {
-                    IconButton(onClick = openSheet) {
-                        Icon(Icons.Default.FilterList, contentDescription = "筛选", tint = if (isDefaultFilter) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
+            Column {
+                CompactTopBar(
+                    scrollBehavior = scrollBehavior,
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (state.total > 0) "日志 ${state.total}" else "日志", maxLines = 1, softWrap = false)
+                            stat?.let { st ->
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    "${Format.quota(st.quota)} · ${st.rpm} RPM · ${Format.number(st.tpm)} TPM",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = openSheet) { Icon(Icons.Default.Tune, contentDescription = "全部筛选条件") }
+                        IconButton(onClick = { vm.refresh(silent = true) }) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
+                    },
+                )
+                FilterStrip {
+                    if (filter != LogFilter()) {
+                        IconButton(onClick = { vm.edit { LogFilter() } }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.FilterListOff, contentDescription = "清除全部筛选", modifier = Modifier.size(20.dp)) }
                     }
-                    IconButton(onClick = { vm.refresh(silent = true) }) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
-                },
-            )
+                    MenuChip(
+                        TimeRange.entries.map { it to it.label }, filter.range,
+                        onSelect = { r ->
+                            if (r == TimeRange.CUSTOM) { openSheet(); vm.editDraft { it.copy(range = r) } } else vm.edit { it.copy(range = r) }
+                        },
+                        active = filter.range != TimeRange.TODAY, label = filter.rangeLabel(),
+                    )
+                    MenuChip(LogType.filterOptions, filter.type, { t -> vm.edit { it.copy(type = t) } }, active = filter.type != 0, label = if (filter.type == 0) "类型" else null)
+                    // Conditions in use move to the front so they are visible without scrolling the strip.
+                    filter.fields.sortedBy { filter[it].isBlank() }.forEach { field ->
+                        val value = filter[field]
+                        PickerChip(
+                            if (value.isBlank()) field.label else if (field == LogField.CHANNEL) "渠道 #$value" else value,
+                            active = value.isNotBlank(), onClick = { picking = field }, onClear = { vm.edit { it.with(field, "") } },
+                        )
+                    }
+                    if (filter.requestId.isNotBlank()) {
+                        PickerChip("请求 ${filter.requestId.take(8)}…", active = true, onClick = openSheet, onClear = { vm.edit { it.copy(requestId = "") } })
+                    }
+                }
+            }
         },
     ) { padding ->
         PagedList(
@@ -117,46 +175,22 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             onRefresh = { vm.refresh(silent = true) },
             onLoadMore = vm::loadMore,
             modifier = Modifier.padding(padding),
+            listState = listState,
             emptyText = "该条件下没有日志",
-            header = {
-                item {
-                    Column(Modifier.padding(bottom = 6.dp)) {
-                        stat?.let { st ->
-                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                    StatCell("消费", Format.quota(st.quota), Modifier.weight(1f))
-                                    StatCell("RPM", st.rpm.toString(), Modifier.weight(1f))
-                                    StatCell("TPM", Format.number(st.tpm), Modifier.weight(1f))
-                                }
-                            }
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClick = openSheet).padding(horizontal = 4.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                filter.summary(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isDefaultFilter) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text("修改", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            },
         ) {
             items(state.items, key = { it.id }) { log ->
-                LogCard(log)
-                Spacer(Modifier.height(6.dp))
+                LogCard(log, onFilter = vm::edit)
+                Spacer(Modifier.height(4.dp))
             }
         }
     }
 
+    val fieldPicker: @Composable (LogField, String, (String) -> Unit, () -> Unit) -> Unit = { field, current, onPick, onDismiss ->
+        LogFieldPicker(field, current, state.items, pickerData, pickerLoading, onLoad = vm::loadPickerData, onPick = onPick, onDismiss = onDismiss)
+    }
+    picking?.let { field ->
+        fieldPicker(field, filter[field], { v -> picking = null; vm.edit { it.with(field, v) } }, { picking = null })
+    }
     if (showSheet) {
         LogFilterSheet(
             draft = draft,
@@ -164,8 +198,58 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             onReset = vm::resetDraft,
             onApply = { vm.applyDraft(); showSheet = false },
             onDismiss = { showSheet = false },
+            fieldPicker = fieldPicker,
         )
     }
+}
+
+/** Offers values seen in the rows on screen first, then everything known to the server. Picking "" clears the field. */
+@Composable
+private fun LogFieldPicker(
+    field: LogField,
+    current: String,
+    rows: List<LogEntry>,
+    data: LogPickerData,
+    loading: Boolean,
+    onLoad: () -> Unit,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    LaunchedEffect(Unit) { onLoad() }
+    val options = remember(field, rows, data) {
+        val recent = rows.map {
+            when (field) {
+                LogField.USER -> it.username
+                LogField.MODEL -> it.model_name
+                LogField.CHANNEL -> if (it.channel > 0) it.channel.toString() else ""
+                LogField.TOKEN -> it.token_name
+                LogField.GROUP -> it.group
+            }
+        }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+        val known = when (field) {
+            LogField.USER -> data.users
+            LogField.MODEL -> data.models
+            LogField.CHANNEL -> data.channels.map { it.first.toString() }
+            LogField.TOKEN -> emptyList()
+            LogField.GROUP -> data.groups
+        }
+        val names = if (field != LogField.CHANNEL) emptyMap() else
+            rows.filter { it.channel > 0 }.associate { it.channel.toString() to it.channel_name.orEmpty() } + data.channels.associate { it.first.toString() to it.second }
+        (recent + known).distinct().map { v ->
+            if (field == LogField.CHANNEL) PickerOption(v, names[v].orEmpty().ifBlank { "渠道" }, "#$v") else PickerOption(v, v)
+        }
+    }
+    PickerSheet(
+        title = "按${field.label}筛选",
+        options = options,
+        selected = current,
+        onPick = onPick,
+        onDismiss = onDismiss,
+        onClear = if (current.isNotBlank()) ({ onPick("") }) else null,
+        // Channels are matched by id, so free text only helps when it is a number.
+        onCustom = { typed -> if (field != LogField.CHANNEL || typed.any { it.isDigit() }) onPick(typed) },
+        loading = loading && field != LogField.TOKEN,
+    )
 }
 
 @Composable
@@ -175,66 +259,78 @@ private fun LogFilterSheet(
     onReset: () -> Unit,
     onApply: () -> Unit,
     onDismiss: () -> Unit,
+    fieldPicker: @Composable (LogField, String, (String) -> Unit, () -> Unit) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val zone = ZoneId.systemDefault()
     var startDate by remember { mutableStateOf(if (draft.customStart > 0) Instant.ofEpochSecond(draft.customStart).atZone(zone).toLocalDate() else LocalDate.now()) }
     var endDate by remember { mutableStateOf(if (draft.customEnd > 0) Instant.ofEpochSecond(draft.customEnd).atZone(zone).toLocalDate() else LocalDate.now()) }
-    var startTime by remember { mutableStateOf(if (draft.customStart > 0) Instant.ofEpochSecond(draft.customStart).atZone(zone).toLocalTime().format(hhmm) else "00:00") }
-    var endTime by remember { mutableStateOf(if (draft.customEnd > 0) Instant.ofEpochSecond(draft.customEnd).atZone(zone).toLocalTime().format(hhmm) else "23:59") }
+    var startTime by remember { mutableStateOf(if (draft.customStart > 0) Instant.ofEpochSecond(draft.customStart).atZone(zone).toLocalTime() else LocalTime.MIN) }
+    var endTime by remember { mutableStateOf(if (draft.customEnd > 0) Instant.ofEpochSecond(draft.customEnd).atZone(zone).toLocalTime() else LocalTime.of(23, 59)) }
     var showDates by remember { mutableStateOf(false) }
+    var editingStart by remember { mutableStateOf<Boolean?>(null) }
+    var picking by remember { mutableStateOf<LogField?>(null) }
 
     fun commitCustom() {
-        val s = toEpoch(startDate, startTime, "00:00")
-        val e = toEpoch(endDate, endTime, "23:59")
+        val s = startDate.atTime(startTime).atZone(zone).toEpochSecond()
+        // The end minute is included in full.
+        val e = endDate.atTime(endTime.withSecond(59)).atZone(zone).toEpochSecond()
         onEdit { it.copy(customStart = minOf(s, e), customEnd = maxOf(s, e)) }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("筛选日志", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onReset) { Text("重置") }
+    FormSheet(
+        title = "筛选日志",
+        onDismiss = onDismiss,
+        confirmText = "应用",
+        onConfirm = { if (draft.range == TimeRange.CUSTOM) commitCustom(); onApply() },
+    ) {
+        SectionTitle("时间范围")
+        ChipRow(options = TimeRange.entries.map { it to it.label }, selected = draft.range, onSelect = { r -> onEdit { it.copy(range = r) }; if (r == TimeRange.CUSTOM) commitCustom() })
+        if (draft.range == TimeRange.CUSTOM) {
+            OutlinedButton(onClick = { showDates = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("${startDate.format(ymd)}  ~  ${endDate.format(ymd)}")
             }
-            SectionTitle("类型")
-            ChipRow(options = LogType.filterOptions, selected = draft.type, onSelect = { t -> onEdit { it.copy(type = t) } })
-            SectionTitle("时间范围")
-            ChipRow(options = TimeRange.entries.map { it to it.label }, selected = draft.range, onSelect = { r -> onEdit { it.copy(range = r) }; if (r == TimeRange.CUSTOM) commitCustom() })
-            if (draft.range == TimeRange.CUSTOM) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { showDates = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("${startDate.format(ymd)}  ~  ${endDate.format(ymd)}")
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(startTime, { v -> startTime = v.filter { c -> c.isDigit() || c == ':' }.take(5); commitCustom() }, label = { Text("开始时间 HH:mm") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(endTime, { v -> endTime = v.filter { c -> c.isDigit() || c == ':' }.take(5); commitCustom() }, label = { Text("结束时间 HH:mm") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Text(
-                    "${Format.time(toEpoch(startDate, startTime, "00:00"))}  →  ${Format.time(toEpoch(endDate, endTime, "23:59"))}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            SectionTitle("条件")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(draft.username, { v -> onEdit { it.copy(username = v) } }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(draft.tokenName, { v -> onEdit { it.copy(tokenName = v) } }, label = { Text("令牌名") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { editingStart = true }, modifier = Modifier.weight(1f)) { Text("从 ${startTime.format(hhmm)}") }
+                OutlinedButton(onClick = { editingStart = false }, modifier = Modifier.weight(1f)) { Text("到 ${endTime.format(hhmm)}") }
             }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(draft.modelName, { v -> onEdit { it.copy(modelName = v) } }, label = { Text("模型") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(draft.channel, { v -> onEdit { it.copy(channel = v.filter { c -> c.isDigit() }) } }, label = { Text("渠道 ID") }, singleLine = true, modifier = Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(draft.group, { v -> onEdit { it.copy(group = v) } }, label = { Text("分组") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(draft.requestId, { v -> onEdit { it.copy(requestId = v) } }, label = { Text("请求 ID") }, singleLine = true, modifier = Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = { if (draft.range == TimeRange.CUSTOM) commitCustom(); onApply() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("应用筛选") }
         }
+        SectionTitle("类型")
+        ChipRow(options = LogType.filterOptions, selected = draft.type, onSelect = { t -> onEdit { it.copy(type = t) } })
+        SectionTitle("条件")
+        // The request id takes the free cell next to the last (odd) field.
+        draft.fields.chunked(2).forEach { pair ->
+            Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { field -> PickerField(field.label, draft[field], onClick = { picking = field }, modifier = Modifier.weight(1f)) }
+                if (pair.size == 1) {
+                    OutlinedTextField(draft.requestId, { v -> onEdit { it.copy(requestId = v) } }, label = { Text("请求 ID") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        TextButton(onClick = onReset, modifier = Modifier.align(Alignment.End)) { Text("全部重置") }
+    }
+
+    picking?.let { field ->
+        fieldPicker(field, draft[field], { v -> picking = null; onEdit { it.with(field, v) } }, { picking = null })
+    }
+    editingStart?.let { isStart ->
+        val initial = if (isStart) startTime else endTime
+        val timeState = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { editingStart = null },
+            title = { Text(if (isStart) "开始时间" else "结束时间", style = MaterialTheme.typography.titleMedium) },
+            text = { TimePicker(timeState) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val picked = LocalTime.of(timeState.hour, timeState.minute)
+                    if (isStart) startTime = picked else endTime = picked
+                    commitCustom()
+                    editingStart = null
+                }) { Text("确定") }
+            },
+            dismissButton = { TextButton(onClick = { editingStart = null }) { Text("取消") } },
+        )
     }
 
     if (showDates) {
@@ -266,91 +362,85 @@ private fun LogFilterSheet(
 private val hhmm: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val ymd: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
-private fun toEpoch(date: LocalDate, time: String, fallback: String): Long {
-    val t = runCatching { LocalTime.parse(time, hhmm) }.getOrElse { LocalTime.parse(fallback, hhmm) }
-    return date.atTime(t).atZone(ZoneId.systemDefault()).toEpochSecond()
-}
-
 @Composable
-private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-fun LogCard(log: LogEntry) {
+fun LogCard(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
     var expanded by remember(log.id) { mutableStateOf(false) }
     val isUsage = log.type == LogType.CONSUME || log.type == LogType.ERROR
     val isError = log.type == LogType.ERROR
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(
         modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = if (isError) BorderStroke(1.dp, StatusColors.bad.copy(alpha = 0.35f)) else null,
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            // ── header: type · model · time ────────────────────────────────────────────
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+            // ── header: model · cost · time. Plain consumption is the norm and goes without a type chip. ─
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (log.type) {
-                    LogType.CONSUME -> InfoChip("消费")
-                    LogType.ERROR -> BadChip("错误")
-                    LogType.TOPUP -> OkChip("充值")
-                    LogType.REFUND -> OkChip("退款")
-                    LogType.MANAGE -> WarnChip("管理")
-                    LogType.LOGIN -> StatusChip("登录", StatusColors.neutral, StatusColors.neutralContainer)
-                    else -> StatusChip(LogType.label(log.type), StatusColors.neutral, StatusColors.neutralContainer)
+                    LogType.CONSUME -> {}
+                    LogType.ERROR -> BadChip("错误", Modifier.padding(end = 6.dp))
+                    LogType.TOPUP, LogType.REFUND -> OkChip(LogType.label(log.type), Modifier.padding(end = 6.dp))
+                    LogType.MANAGE -> WarnChip("管理", Modifier.padding(end = 6.dp))
+                    else -> StatusChip(LogType.label(log.type), modifier = Modifier.padding(end = 6.dp))
                 }
-                Spacer(Modifier.width(8.dp))
+                // Rows without a model (top-ups, audit events) are all about their text, so it gets the title and a second line.
+                val hasModel = log.model_name.isNotBlank()
                 Text(
-                    log.model_name.ifBlank { log.content.take(40).ifBlank { "—" } },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    log.model_name.ifBlank { log.content.ifBlank { "—" } },
+                    style = if (hasModel) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (hasModel) FontWeight.SemiBold else FontWeight.Normal,
                     modifier = Modifier.weight(1f),
-                    maxLines = 1,
+                    maxLines = if (hasModel) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (isUsage) {
-                    if (log.is_stream) StatusChip("流式", StatusColors.info, StatusColors.infoContainer) else StatusChip("非流", StatusColors.neutral, StatusColors.neutralContainer)
-                    Spacer(Modifier.width(8.dp))
+                    if (!log.is_stream) StatusChip("非流", modifier = Modifier.padding(start = 6.dp))
+                    Text(
+                        Format.quota(log.quota), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
+                        color = if (log.quota > 0) MaterialTheme.colorScheme.primary else muted, modifier = Modifier.padding(start = 8.dp),
+                    )
                 }
-                Text(Format.timeShort(log.created_at), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(Format.logTime(log.created_at), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp))
             }
 
-            // ── who / where: colour-coded tags so the eye can find user, key and channel instantly ─
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (log.username.isNotBlank()) FieldTag(Icons.Default.Person, "用户", log.username, FieldColors.user)
-                if (log.token_name.isNotBlank()) FieldTag(Icons.Default.Key, "令牌", log.token_name, FieldColors.token)
-                if (log.channel > 0) FieldTag(Icons.Default.Dns, "渠道", "#${log.channel}" + (log.channel_name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""), FieldColors.channel)
-                if (log.group.isNotBlank()) FieldTag(Icons.Default.Group, "分组", log.group, FieldColors.group)
+            // ── who / where: a fixed two-column grid, so the same field is always in the same place ─
+            if (log.username.isNotBlank() || log.token_name.isNotBlank()) {
+                Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FieldText(Icons.Default.Person, "用户", log.username, FieldColors.user, Modifier.weight(1f))
+                    FieldText(Icons.Default.Key, "令牌", log.token_name, FieldColors.token, Modifier.weight(1f))
+                }
+            }
+            if (log.channel > 0 || log.group.isNotBlank()) {
+                Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FieldText(Icons.Default.Dns, "渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}".trim() else "", FieldColors.channel, Modifier.weight(1f))
+                    FieldText(Icons.Default.Group, "分组", log.group, FieldColors.group, Modifier.weight(1f))
+                }
             }
 
-            // ── numbers: one compact row of small labelled metrics (wraps only when it must) ──
+            // ── numbers: labels sit inline; weighted columns keep the row from ever wrapping ──
             if (isUsage) {
                 val extra = remember(log.id) { LogExtra.from(log) }
-                Spacer(Modifier.height(6.dp))
-                // Fixed seven-column row so the metrics can never wrap; large token counts are abbreviated.
-                val cacheRatio = if (log.prompt_tokens > 0) extra.cacheRead * 100.0 / log.prompt_tokens else 0.0
-                Row(Modifier.fillMaxWidth()) {
-                    Metric("额度", Format.quota(log.quota), Modifier.weight(1.25f), color = if (log.quota > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Metric("输入", compactTokens(log.prompt_tokens), Modifier.weight(1f))
-                    Metric("输出", compactTokens(log.completion_tokens), Modifier.weight(1f))
-                    Metric("缓存读", if (extra.cacheRead > 0) compactTokens(extra.cacheRead) else "—", Modifier.weight(1f), color = if (extra.cacheRead > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Metric("缓存率", if (log.prompt_tokens > 0) String.format(java.util.Locale.US, if (cacheRatio >= 10 || cacheRatio == 0.0) "%.0f%%" else "%.1f%%", cacheRatio) else "—", Modifier.weight(1f), color = if (cacheRatio > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Metric("首字", if (log.is_stream && extra.frtSeconds > 0) fmtSeconds(extra.frtSeconds) else "—", Modifier.weight(0.85f), color = if (log.is_stream && extra.frtSeconds > 0) frtColor(extra.frtSeconds) else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", Modifier.weight(0.85f), color = durationColor(log.use_time))
+                val ratio = if (log.prompt_tokens > 0) extra.cacheRead * 100.0 / log.prompt_tokens else 0.0
+                val hasCache = extra.cacheRead > 0
+                // Narrow screens and large fonts get one-character labels, so the figures themselves are never cut off.
+                val config = LocalConfiguration.current
+                val short = config.screenWidthDp / config.fontScale < 360
+                Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Metric("入", compactTokens(log.prompt_tokens), Modifier.weight(0.94f))
+                    Metric("出", compactTokens(log.completion_tokens), Modifier.weight(1f))
+                    Metric("缓存", if (hasCache) compactTokens(extra.cacheRead) + String.format(java.util.Locale.US, " %.0f%%", ratio) else "—", Modifier.weight(1.8f), color = if (hasCache) legible(StatusColors.ok) else muted)
+                    Metric(if (short) "首" else "首字", if (log.is_stream && extra.frtSeconds > 0) fmtSeconds(extra.frtSeconds) else "—", Modifier.weight(if (short) 0.84f else 1.08f), color = if (log.is_stream) frtColor(extra.frtSeconds) else muted)
+                    Metric(if (short) "耗" else "耗时", if (log.use_time > 0) "${log.use_time}s" else "—", Modifier.weight(if (short) 0.88f else 1.1f), color = durationColor(log.use_time))
                 }
-            } else if (log.content.isNotBlank() && !expanded) {
-                Spacer(Modifier.height(6.dp))
-                Text(log.content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            } else if (log.content.isNotBlank() && log.model_name.isNotBlank() && !expanded) {
+                Text(log.content, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
 
             // ── expanded details ───────────────────────────────────────────────────────
             if (expanded) {
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
+                OnlyThisRow(log, onFilter)
                 if (log.content.isNotBlank()) {
                     Surface(
                         color = if (isError) StatusColors.badContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -515,9 +605,34 @@ private fun durationColor(seconds: Long): Color = when {
 
 @Composable
 private fun Metric(label: String, value: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
-    Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
-        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = labelColor)) { append(label); append(' ') }
+            withStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium)) { append(value) }
+        },
+        modifier = modifier, style = MaterialTheme.typography.labelMedium, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** "Show only this …" shortcuts: narrows the list to a value of the expanded row without typing it. */
+@Composable
+private fun OnlyThisRow(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
+    val values = listOf(
+        LogField.USER to log.username,
+        LogField.MODEL to log.model_name,
+        LogField.CHANNEL to (if (log.channel > 0) log.channel.toString() else ""),
+        LogField.TOKEN to log.token_name,
+        LogField.GROUP to log.group,
+    ).filter { (field, value) -> value.isNotBlank() && (field == LogField.USER || LogType.auditCategory(log.type) == null) }
+    if (values.isEmpty()) return
+    DenseChips {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("只看此", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            values.forEach { (field, value) ->
+                AssistChip(onClick = { onFilter { it.with(field, value) } }, label = { Text(field.label) })
+            }
+        }
     }
 }
 
@@ -534,27 +649,21 @@ private fun fmtSeconds(seconds: Double): String =
 
 /** Colours used consistently for the same kind of field across list rows and detail lines. */
 private object FieldColors {
-    val user = Color(0xFF7C3AED)
-    val token = Color(0xFF0F766E)
-    val channel = Color(0xFF2563EB)
-    val group = Color(0xFF6B7280)
-    val model = Color(0xFFB45309)
+    val user: Color @Composable get() = legible(Color(0xFF7C3AED))
+    val token: Color @Composable get() = legible(Color(0xFF0F766E))
+    val channel: Color @Composable get() = legible(Color(0xFF2563EB))
+    val group: Color @Composable get() = legible(Color(0xFF6B7280))
+    val model: Color @Composable get() = legible(Color(0xFFB45309))
 }
 
+/** Icon + value on one line; renders an empty cell for a blank value so the grid keeps its columns. */
 @Composable
-private fun FieldTag(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, color: Color) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.10f))
-            .padding(horizontal = 7.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f))
-        Spacer(Modifier.width(4.dp))
-        Text(value, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun FieldText(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (value.isNotBlank()) {
+            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(13.dp))
+            Text(value, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+        }
     }
 }
 

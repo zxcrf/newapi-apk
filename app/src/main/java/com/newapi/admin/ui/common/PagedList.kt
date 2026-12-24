@@ -17,6 +17,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -73,4 +76,11 @@ fun <T> PagedList(
             }
         }
     }
+}
+
+/** Jumps back to the first row when the filter described by [key] changes, but not when a tab is merely reopened. */
+@Composable
+fun ScrollToTopOnChange(listState: LazyListState, key: String) {
+    var last by rememberSaveable { mutableStateOf(key) }
+    LaunchedEffect(key) { if (key != last) { last = key; listState.scrollToItem(0) } }
 }

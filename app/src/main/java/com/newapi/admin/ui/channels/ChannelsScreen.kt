@@ -14,15 +14,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,17 +27,13 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import com.newapi.admin.ui.common.CompactTopBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,52 +54,84 @@ import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.UpstreamRateSummary
 import com.newapi.admin.ui.common.BadChip
-import com.newapi.admin.ui.common.ChipRow
+import com.newapi.admin.ui.common.CompactTopBar
 import com.newapi.admin.ui.common.ConfirmDialog
-import com.newapi.admin.ui.common.DropdownField
+import com.newapi.admin.ui.common.FilterStrip
+import com.newapi.admin.ui.common.FormSheet
 import com.newapi.admin.ui.common.InfoChip
 import com.newapi.admin.ui.common.KeyValue
-import com.newapi.admin.ui.common.OkChip
+import com.newapi.admin.ui.common.MenuChip
 import com.newapi.admin.ui.common.PagedList
+import com.newapi.admin.ui.common.PickerChip
+import com.newapi.admin.ui.common.PickerOption
+import com.newapi.admin.ui.common.PickerSheet
+import com.newapi.admin.ui.common.ScrollToTopOnChange
 import com.newapi.admin.ui.common.SearchField
 import com.newapi.admin.ui.common.StatusChip
+import com.newapi.admin.ui.common.StepperField
 import com.newapi.admin.ui.common.WarnChip
+import com.newapi.admin.ui.common.trimNumber
 import com.newapi.admin.ui.theme.StatusColors
 
+private val sortOptions = listOf(
+    "priority:desc" to "优先级 ↓", "id:desc" to "最新创建", "id:asc" to "最早创建", "name:asc" to "名称",
+    "balance:desc" to "余额 ↓", "response_time:asc" to "响应最快", "test_time:desc" to "最近测试",
+)
+
 @Composable
-fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel()) {
+fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), onOpenLogs: (Int) -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val tests by vm.tests.collectAsStateWithLifecycle()
     val groups by vm.groups.collectAsStateWithLifecycle()
     val costs by vm.costs.collectAsStateWithLifecycle()
-    var showFilters by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Channel?>(null) }
     var confirmDeleteDisabled by remember { mutableStateOf(false) }
     var testTarget by remember { mutableStateOf<Channel?>(null) }
+    var routingTarget by remember { mutableStateOf<Channel?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    var pickType by remember { mutableStateOf(false) }
+    var pickGroup by remember { mutableStateOf(false) }
 
+    val listState = rememberLazyListState()
+    ScrollToTopOnChange(listState, filter.toString())
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            CompactTopBar(
-                scrollBehavior = scrollBehavior,
-                title = { Text(if (state.total > 0) "渠道 (${state.total})" else "渠道") },
-                actions = {
-                    IconButton(onClick = { showFilters = !showFilters }) { Icon(Icons.Default.FilterList, contentDescription = "筛选") }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(text = { Text("刷新") }, onClick = { menuOpen = false; vm.refresh() })
-                            DropdownMenuItem(text = { Text("删除所有禁用渠道") }, onClick = { menuOpen = false; confirmDeleteDisabled = true })
+            Column {
+                CompactTopBar(
+                    scrollBehavior = scrollBehavior,
+                    title = {
+                        SearchField(
+                            value = filter.keyword, onValueChange = vm::setKeyword, onSearch = vm::search,
+                            placeholder = if (state.total > 0) "搜索 ${state.total} 个渠道：名称 / 密钥 / 模型" else "搜索名称 / 密钥 / 模型",
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = { onEdit(0) }) { Icon(Icons.Default.Add, contentDescription = "新建渠道") }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("刷新") }, onClick = { menuOpen = false; vm.refresh() })
+                                DropdownMenuItem(text = { Text("删除所有禁用渠道", color = MaterialTheme.colorScheme.error) }, onClick = { menuOpen = false; confirmDeleteDisabled = true })
+                            }
                         }
+                    },
+                )
+                FilterStrip {
+                    listOf("enabled" to "已启用", "disabled" to "已禁用").forEach { (value, label) ->
+                        FilterChip(selected = filter.status == value, onClick = { vm.setStatus(if (filter.status == value) "" else value) }, label = { Text(label) })
                     }
-                },
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { onEdit(0) }) { Icon(Icons.Default.Add, contentDescription = "新建渠道") }
+                    PickerChip(filter.group.ifEmpty { "分组" }, active = filter.group.isNotEmpty(), onClick = { pickGroup = true }, onClear = { vm.setGroup("") })
+                    PickerChip(filter.type?.let(ChannelTypes::name) ?: "类型", active = filter.type != null, onClick = { pickType = true }, onClear = { vm.setType(null) })
+                    MenuChip(
+                        sortOptions, "${filter.sortBy}:${filter.sortOrder}",
+                        onSelect = { v -> val (by, order) = v.split(':'); vm.setSort(by, order) },
+                        active = filter.sortBy != "priority",
+                    )
+                }
+            }
         },
     ) { padding ->
         PagedList(
@@ -112,30 +139,8 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel()) {
             onRefresh = { vm.refresh(silent = true) },
             onLoadMore = vm::loadMore,
             modifier = Modifier.padding(padding),
+            listState = listState,
             emptyText = "没有符合条件的渠道",
-            header = {
-                item {
-                    Column(Modifier.padding(bottom = 6.dp)) {
-                        SearchField(value = filter.keyword, onValueChange = vm::setKeyword, onSearch = vm::search, placeholder = "搜索名称 / 密钥 / 模型")
-                        Spacer(Modifier.height(6.dp))
-                        ChipRow(
-                            options = listOf("" to "全部", "enabled" to "已启用", "disabled" to "已禁用"),
-                            selected = filter.status,
-                            onSelect = vm::setStatus,
-                        )
-                        if (showFilters) {
-                            Spacer(Modifier.height(6.dp))
-                            val typeOptions = listOf<Pair<Int?, String>>(null to "所有类型") + ChannelTypes.names.map { (id, name) -> id to name }
-                            DropdownField(label = "渠道类型", value = filter.type, options = typeOptions, onSelect = vm::setType)
-                            Spacer(Modifier.height(6.dp))
-                            DropdownField(label = "分组", value = filter.group, options = listOf("" to "所有分组") + groups.map { it to it }, onSelect = vm::setGroup)
-                            Spacer(Modifier.height(6.dp))
-                            val sortOptions = listOf("priority:desc" to "优先级 ↓", "id:desc" to "ID ↓", "id:asc" to "ID ↑", "name:asc" to "名称", "balance:desc" to "余额 ↓", "response_time:asc" to "响应时间 ↑", "test_time:desc" to "最近测试")
-                            DropdownField(label = "排序", value = "${filter.sortBy}:${filter.sortOrder}", options = sortOptions, onSelect = { v -> val (b, o) = v.split(':'); vm.setSort(b, o) })
-                        }
-                    }
-                }
-            },
         ) {
             items(state.items, key = { it.id }) { c ->
                 ChannelCard(
@@ -146,15 +151,36 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel()) {
                     onToggle = { vm.toggleStatus(c) },
                     onTest = { testTarget = c },
                     onQuickTest = { vm.test(c) },
+                    onRouting = { routingTarget = c },
+                    onLogs = { onOpenLogs(c.id) },
                     onBalance = { vm.updateBalance(c) },
                     onCopy = { vm.copy(c) },
                     onDelete = { pendingDelete = c },
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
             }
         }
     }
 
+    if (pickGroup) {
+        PickerSheet(
+            title = "按分组筛选", options = groups.map { PickerOption(it, it) }, selected = filter.group,
+            onPick = { vm.setGroup(it); pickGroup = false }, onDismiss = { pickGroup = false },
+            onClear = if (filter.group.isNotEmpty()) ({ vm.setGroup(""); pickGroup = false }) else null,
+        )
+    }
+    if (pickType) {
+        // Types present in the loaded list come first, then the popular ones, then the rest.
+        val ids = remember { (state.items.map { it.type } + ChannelTypes.popular + ChannelTypes.names.keys).distinct() }
+        PickerSheet(
+            title = "按类型筛选", options = ids.map { PickerOption(it, ChannelTypes.name(it)) }, selected = filter.type,
+            onPick = { vm.setType(it); pickType = false }, onDismiss = { pickType = false },
+            onClear = if (filter.type != null) ({ vm.setType(null); pickType = false }) else null,
+        )
+    }
+    routingTarget?.let { c ->
+        RoutingSheet(c, onDismiss = { routingTarget = null }) { p, w -> vm.updateRouting(c, p, w); routingTarget = null }
+    }
     pendingDelete?.let { c ->
         ConfirmDialog(
             title = "删除渠道",
@@ -176,32 +202,36 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel()) {
         )
     }
     testTarget?.let { c ->
-        TestModelDialog(channel = c, onDismiss = { testTarget = null }, onTest = { model -> vm.test(c, model); testTarget = null })
+        PickerSheet(
+            title = "选择模型测试 ${c.name}",
+            options = c.modelList.map { PickerOption(it, it, if (it == c.test_model) "默认" else "") },
+            selected = c.test_model,
+            onPick = { vm.test(c, it); testTarget = null },
+            onDismiss = { testTarget = null },
+            onCustom = { vm.test(c, it); testTarget = null },
+        )
     }
 }
 
 @Composable
-private fun TestModelDialog(channel: Channel, onDismiss: () -> Unit, onTest: (String?) -> Unit) {
-    var custom by remember { mutableStateOf(channel.test_model ?: "") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("测试渠道 ${channel.name}") },
-        text = {
-            Column {
-                Text("选择一个模型进行测试，留空使用渠道默认测试模型。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = custom, onValueChange = { custom = it }, label = { Text("模型") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    channel.modelList.take(12).forEach { m ->
-                        FilterChip(selected = custom == m, onClick = { custom = m }, label = { Text(m, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                    }
-                }
-            }
-        },
-        confirmButton = { Button(onClick = { onTest(custom.trim().ifBlank { null }) }) { Text("开始测试") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+private fun RoutingSheet(channel: Channel, onDismiss: () -> Unit, onConfirm: (Long, Int) -> Unit) {
+    var priority by remember { mutableStateOf((channel.priority ?: 0).toString()) }
+    var weight by remember { mutableStateOf((channel.weight ?: 0).toString()) }
+    val p = priority.toLongOrNull()
+    val w = weight.toIntOrNull()
+    FormSheet(
+        title = channel.name,
+        subtitle = "优先级高的先用，同优先级按权重分流",
+        onDismiss = onDismiss,
+        confirmText = "保存",
+        confirmEnabled = p != null && w != null && (p != (channel.priority ?: 0L) || w != (channel.weight ?: 0)),
+        onConfirm = { if (p != null && w != null) onConfirm(p, w) },
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StepperField("优先级", priority, { priority = it }, Modifier.weight(1f))
+            StepperField("权重", weight, { weight = it }, Modifier.weight(1f), min = 0)
+        }
+    }
 }
 
 @Composable
@@ -213,86 +243,76 @@ fun ChannelCard(
     onToggle: () -> Unit,
     onTest: () -> Unit,
     onQuickTest: () -> Unit,
+    onRouting: () -> Unit,
+    onLogs: () -> Unit,
     onBalance: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val enabled = channel.status == ChannelStatus.ENABLED
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("#${channel.id}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(6.dp))
-                        Text(channel.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        InfoChip(ChannelTypes.name(channel.type))
-                        when (channel.status) {
-                            ChannelStatus.ENABLED -> OkChip("已启用")
-                            ChannelStatus.MANUAL_DISABLED -> StatusChip("手动禁用", StatusColors.neutral, StatusColors.neutralContainer)
-                            else -> BadChip(ChannelStatus.label(channel.status))
-                        }
-                        if (!channel.tag.isNullOrBlank()) StatusChip("标签 ${channel.tag}", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f))
-                        channel.channel_info?.takeIf { it.is_multi_key }?.let { WarnChip("多密钥 ×${it.multi_key_size}") }
-                        // Fork: in-flight requests on this node against the channel's concurrency limit.
-                        val limit = channel.maxConcurrency
-                        if (limit > 0 || channel.in_flight > 0) {
-                            val text = if (limit > 0) "并发 ${channel.in_flight}/$limit" else "进行中 ${channel.in_flight}"
-                            if (limit > 0 && channel.in_flight >= limit) WarnChip(text) else InfoChip(text)
-                        }
-                        // Fork profit control: groups for which this channel costs more than the margin floor allows.
-                        val failing = cost?.failing_groups.orEmpty()
-                        if (failing.isNotEmpty()) BadChip("利润不达标 ${failing.take(2).joinToString("、")}${if (failing.size > 2) " 等${failing.size}个" else ""}")
-                        else if (cost != null && cost.basis.known) StatusChip("成本×${com.newapi.admin.ui.common.trimNumber(cost.basis.ratio)}" + if (cost.basis.stale) "（过期）" else "", StatusColors.neutral, StatusColors.neutralContainer)
-                    }
-                }
-                IconButton(onClick = onQuickTest, enabled = test?.running != true) {
-                    if (test?.running == true) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text("#${channel.id}", style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, softWrap = false)
+                Text(
+                    channel.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else muted, modifier = Modifier.weight(1f).padding(start = 6.dp),
+                )
+                Switch(checked = enabled, onCheckedChange = { onToggle() }, modifier = Modifier.height(40.dp).scale(0.7f))
+                IconButton(onClick = onQuickTest, enabled = test?.running != true, modifier = Modifier.size(40.dp)) {
+                    if (test?.running == true) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Default.PlayArrow, contentDescription = "测试", tint = MaterialTheme.colorScheme.primary)
                 }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "操作") }
+                    IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.MoreVert, contentDescription = "操作", modifier = Modifier.size(20.dp)) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(if (enabled) "禁用" else "启用") }, onClick = { menu = false; onToggle() })
-                        DropdownMenuItem(text = { Text("选择模型测试…") }, onClick = { menu = false; onTest() })
+                        DropdownMenuItem(text = { Text("选择模型测试") }, onClick = { menu = false; onTest() })
+                        DropdownMenuItem(text = { Text("调整优先级 / 权重") }, onClick = { menu = false; onRouting() })
+                        DropdownMenuItem(text = { Text("查看日志") }, onClick = { menu = false; onLogs() })
                         DropdownMenuItem(text = { Text("更新余额") }, onClick = { menu = false; onBalance() })
-                        DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; onClick() })
                         DropdownMenuItem(text = { Text("复制渠道") }, onClick = { menu = false; onCopy() })
                         DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth().padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                KeyValue("优先级 / 权重", "${channel.priority ?: 0} / ${channel.weight ?: 0}", Modifier.weight(1f))
+            FlowRow(Modifier.padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InfoChip(ChannelTypes.name(channel.type))
+                // The switch already tells on from off; only an automatic shutdown needs words.
+                if (channel.status == ChannelStatus.AUTO_DISABLED) BadChip("自动禁用")
+                channel.groupList.forEach { StatusChip(it) }
+                if (!channel.tag.isNullOrBlank()) StatusChip(channel.tag, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f))
+                channel.channel_info?.takeIf { it.is_multi_key }?.let { WarnChip("多密钥 ×${it.multi_key_size}") }
+                // Fork: in-flight requests on this node against the channel's concurrency limit.
+                val limit = channel.maxConcurrency
+                if (limit > 0 || channel.in_flight > 0) {
+                    val text = if (limit > 0) "并发 ${channel.in_flight}/$limit" else "进行中 ${channel.in_flight}"
+                    if (limit > 0 && channel.in_flight >= limit) WarnChip(text) else InfoChip(text)
+                }
+                // Fork profit control: groups for which this channel costs more than the margin floor allows.
+                val failing = cost?.failing_groups.orEmpty()
+                if (failing.isNotEmpty()) BadChip("利润不达标 ${failing.take(2).joinToString("、")}${if (failing.size > 2) " 等${failing.size}个" else ""}")
+                else if (cost != null && cost.basis.known) StatusChip("成本×${trimNumber(cost.basis.ratio)}" + if (cost.basis.stale) "（过期）" else "")
+            }
+            Row(Modifier.fillMaxWidth().padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                KeyValue("优先级/权重", "${channel.priority ?: 0} / ${channel.weight ?: 0}", Modifier.weight(1.15f).clickable(onClick = onRouting).padding(vertical = 6.dp), valueColor = MaterialTheme.colorScheme.primary)
                 KeyValue("余额", if (channel.balance == 0.0) "—" else Format.usd(channel.balance), Modifier.weight(1f))
                 KeyValue("已用", Format.quota(channel.used_quota), Modifier.weight(1f))
                 KeyValue(
                     "响应", if (channel.response_time <= 0) "未测试" else Format.millis(channel.response_time), Modifier.weight(1f),
                     valueColor = when {
-                        channel.response_time <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+                        channel.response_time <= 0 -> muted
                         channel.response_time > 5000 -> StatusColors.bad
                         channel.response_time > 2000 -> StatusColors.warn
                         else -> StatusColors.ok
                     },
                 )
             }
-            Spacer(Modifier.height(6.dp))
             val models = channel.modelList
             Text(
-                "${models.size} 个模型 · 分组 ${channel.group.ifBlank { "default" }}" + (if (models.isNotEmpty()) " · " + models.take(4).joinToString(", ") + (if (models.size > 4) " …" else "") else ""),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 10.dp),
+                "${models.size} 个模型" + if (models.isEmpty()) "" else "：" + models.take(6).joinToString(", "),
+                style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 12.dp),
             )
             if (test != null && !test.running && test.ok != null) {
                 Spacer(Modifier.height(4.dp))
@@ -302,7 +322,7 @@ fun ChannelCard(
                     color = if (test.ok) StatusColors.ok else StatusColors.bad,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(end = 10.dp),
+                    modifier = Modifier.padding(end = 12.dp),
                 )
             }
         }

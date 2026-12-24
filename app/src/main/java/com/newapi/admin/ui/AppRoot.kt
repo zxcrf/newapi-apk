@@ -61,7 +61,10 @@ import com.newapi.admin.ui.common.StepUpHost
 import com.newapi.admin.ui.dashboard.DashboardScreen
 import com.newapi.admin.ui.follows.FollowsScreen
 import com.newapi.admin.ui.login.LoginScreen
+import com.newapi.admin.ui.logs.LogFilter
+import com.newapi.admin.ui.logs.LogFilterRequest
 import com.newapi.admin.ui.logs.LogsScreen
+import com.newapi.admin.ui.logs.TimeRange
 import com.newapi.admin.ui.more.AccessTokensScreen
 import com.newapi.admin.ui.more.MoreScreen
 import com.newapi.admin.ui.options.OptionsScreen
@@ -202,11 +205,17 @@ private fun navigateTopLevel(nav: NavHostController, route: String) {
     }
 }
 
+/** Switches to the log tab with [filter] already applied. */
+private fun openLogs(nav: NavHostController, filter: LogFilter) {
+    LogFilterRequest.pending.value = filter
+    navigateTopLevel(nav, Routes.LOGS)
+}
+
 @Composable
 private fun AppNavHost(nav: NavHostController) {
     NavHost(navController = nav, startDestination = Routes.DASHBOARD) {
         composable(Routes.DASHBOARD) { DashboardScreen(onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) }, onOpenLogs = { navigateTopLevel(nav, Routes.LOGS) }, onOpenFollows = { nav.navigate(Routes.FOLLOWS) }) }
-        composable(Routes.CHANNELS) { ChannelsScreen(onEdit = { id -> nav.navigate(Routes.channelEdit(id)) }) }
+        composable(Routes.CHANNELS) { ChannelsScreen(onEdit = { id -> nav.navigate(Routes.channelEdit(id)) }, onOpenLogs = { id -> openLogs(nav, LogFilter(channel = id.toString())) }) }
         composable(
             Routes.CHANNEL_EDIT,
             arguments = listOf(navArgument("id") { type = NavType.IntType }),
@@ -215,7 +224,7 @@ private fun AppNavHost(nav: NavHostController) {
             ChannelEditScreen(channelId = id, onBack = { nav.popBackStack() })
         }
         composable(Routes.LOGS) { LogsScreen() }
-        composable(Routes.USERS) { UsersScreen(onOpenFollows = { nav.navigate(Routes.FOLLOWS) }) }
+        composable(Routes.USERS) { UsersScreen(onOpenFollows = { nav.navigate(Routes.FOLLOWS) }, onOpenLogs = { name -> openLogs(nav, LogFilter(range = TimeRange.DAYS7, username = name)) }) }
         composable(Routes.MORE) {
             MoreScreen(onNavigate = { route -> nav.navigate(route) })
         }
