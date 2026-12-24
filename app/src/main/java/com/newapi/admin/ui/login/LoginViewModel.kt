@@ -104,6 +104,7 @@ class LoginViewModel : ViewModel() {
             _state.update { it.copy(busy = true, error = null) }
             when (val r = service.probePat(url, s.pat.trim())) {
                 is ApiResult.Ok -> {
+                    if (!s.pat.trim().startsWith("nap_")) Graph.notify("这是旧版访问令牌：服务器升级 30 天后停用，且不能做安全验证，建议换成 nap_ 令牌")
                     if (!r.data.isAdmin) {
                         _state.update { it.copy(busy = false, error = "该账号不是管理员 (role=${r.data.role})，管理功能将不可用") }
                     }
