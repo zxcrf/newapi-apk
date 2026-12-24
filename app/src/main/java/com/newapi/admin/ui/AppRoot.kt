@@ -71,7 +71,9 @@ import com.newapi.admin.ui.options.OptionsScreen
 import com.newapi.admin.ui.pricing.PricingScreen
 import com.newapi.admin.ui.redemptions.RedemptionsScreen
 import com.newapi.admin.ui.tokens.TokensScreen
+import com.newapi.admin.ui.upstream.UpstreamScreen
 import com.newapi.admin.ui.users.UsersScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 
 object Routes {
     const val DASHBOARD = "dashboard"
@@ -85,8 +87,14 @@ object Routes {
     const val OPTIONS = "options"
     const val FOLLOWS = "follows"
     const val ACCESS_TOKENS = "access_tokens"
+    const val UPSTREAM = "upstream"
     const val CHANNEL_EDIT = "channel_edit/{id}"
     fun channelEdit(id: Int) = "channel_edit/$id"
+}
+
+/** A screen asked for from outside the UI, by tapping a notification. It waits here while nobody is signed in. */
+object RouteRequest {
+    val pending = MutableStateFlow<String?>(null)
 }
 
 data class TopLevel(val route: String, val label: String, val icon: ImageVector)
@@ -143,6 +151,12 @@ private fun MainScaffold(snackbar: SnackbarHostState) {
         }
     }
     LaunchedEffect(destination?.route) { barsVisible = true }
+    // The graph exists only once the NavHost below has been composed, hence the wait for a destination.
+    LaunchedEffect(destination != null) {
+        if (destination != null) RouteRequest.pending.collect { route ->
+            if (route != null) { RouteRequest.pending.value = null; nav.navigate(route) { launchSingleTop = true } }
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
@@ -214,7 +228,7 @@ private fun openLogs(nav: NavHostController, filter: LogFilter) {
 @Composable
 private fun AppNavHost(nav: NavHostController) {
     NavHost(navController = nav, startDestination = Routes.DASHBOARD) {
-        composable(Routes.DASHBOARD) { DashboardScreen(onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) }, onOpenLogs = { navigateTopLevel(nav, Routes.LOGS) }, onOpenFollows = { nav.navigate(Routes.FOLLOWS) }) }
+        composable(Routes.DASHBOARD) { DashboardScreen(onOpenChannels = { navigateTopLevel(nav, Routes.CHANNELS) }, onOpenLogs = { navigateTopLevel(nav, Routes.LOGS) }, onOpenFollows = { nav.navigate(Routes.FOLLOWS) }, onOpenUpstream = { nav.navigate(Routes.UPSTREAM) }) }
         composable(Routes.CHANNELS) { ChannelsScreen(onEdit = { id -> nav.navigate(Routes.channelEdit(id)) }, onOpenLogs = { id -> openLogs(nav, LogFilter(channel = id.toString())) }) }
         composable(
             Routes.CHANNEL_EDIT,
@@ -234,6 +248,7 @@ private fun AppNavHost(nav: NavHostController) {
         composable(Routes.FOLLOWS) {
             FollowsScreen(onBack = { nav.popBackStack() }, onAddUsers = { nav.popBackStack(); navigateTopLevel(nav, Routes.USERS) })
         }
+        composable(Routes.UPSTREAM) { UpstreamScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.OPTIONS) { OptionsScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.ACCESS_TOKENS) { AccessTokensScreen(onBack = { nav.popBackStack() }) }
     }

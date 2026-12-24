@@ -1,10 +1,13 @@
 package com.newapi.admin
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.newapi.admin.ui.AppRoot
+import com.newapi.admin.ui.RouteRequest
+import com.newapi.admin.ui.Routes
 import com.newapi.admin.ui.requestHighestRefreshRate
 import com.newapi.admin.ui.theme.NewApiTheme
 
@@ -14,10 +17,25 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestHighestRefreshRate()
         Graph.init(this)
+        // A recreated activity keeps its intent; only the first start should follow it.
+        if (savedInstanceState == null) followIntent(intent)
         setContent {
             NewApiTheme {
                 AppRoot()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        followIntent(intent)
+    }
+
+    private fun followIntent(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPSTREAM, false)) RouteRequest.pending.value = Routes.UPSTREAM
+    }
+
+    companion object {
+        const val EXTRA_OPEN_UPSTREAM = "open_upstream"
     }
 }

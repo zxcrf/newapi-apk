@@ -49,6 +49,26 @@ object Format {
     /** Formats a USD amount (e.g. a channel balance). */
     fun usd(value: Double, digits: Int = 2): String = "$" + money(value, digits)
 
+    /** Supplier credits in USD, always to the cent; [signed] marks differences. */
+    fun credit(value: Double?, signed: Boolean = false): String {
+        if (value == null) return "—"
+        val digits = String.format(Locale.US, if (abs(value) >= 10_000) "%,.0f" else "%.2f", abs(value))
+        val sign = when {
+            digits == "0.00" -> ""
+            value < 0 -> "-"
+            signed -> "+"
+            else -> ""
+        }
+        return "$sign$$digits"
+    }
+
+    /** A length of time in its largest fitting unit, e.g. "14 小时". */
+    fun span(seconds: Long): String = when {
+        seconds < 3600 -> "${seconds / 60} 分钟"
+        seconds <= 48 * 3600 -> "${seconds / 3600} 小时"
+        else -> "${seconds / 86400} 天"
+    }
+
     fun money(v: Double, digits: Int = 2): String {
         val a = abs(v)
         return when {

@@ -3,10 +3,13 @@ package com.newapi.admin
 import android.app.Application
 import android.content.Context
 import com.newapi.admin.data.FollowStore
+import com.newapi.admin.data.alerts.AlertStore
+import com.newapi.admin.data.alerts.UpstreamWatch
 import com.newapi.admin.data.api.ApiClient
 import com.newapi.admin.data.api.NewApiService
 import com.newapi.admin.data.auth.PersistentCookieJar
 import com.newapi.admin.data.auth.SessionStore
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** Tiny service locator; the app is small enough that a DI framework would only add build risk. */
@@ -19,6 +22,11 @@ object Graph {
         private set
 
     lateinit var follows: FollowStore
+        private set
+
+    lateinit var alerts: AlertStore
+        private set
+    lateinit var watch: UpstreamWatch
         private set
 
     /** One-line notices surfaced as snackbars by the root scaffold. */
@@ -34,6 +42,8 @@ object Graph {
         follows = FollowStore(context.applicationContext, store)
         client = ApiClient(store, PersistentCookieJar(store))
         service = NewApiService(client, store)
+        alerts = AlertStore(context.applicationContext, store)
+        watch = UpstreamWatch(context.applicationContext, store, alerts)
     }
 }
 
@@ -41,5 +51,6 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Graph.init(this)
+        Graph.watch.start(MainScope())
     }
 }

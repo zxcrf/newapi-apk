@@ -42,7 +42,10 @@ sealed class ApiResult<out T> {
         val cause: Throwable? = null,
         /** Full response envelope, for errors that carry details in `data` (e.g. margin warnings). */
         val root: JsonObject? = null,
-    ) : ApiResult<Nothing>()
+    ) : ApiResult<Nothing>() {
+        /** The site runs a version without this endpoint: it answers 404, or 200 with the web page. */
+        val isMissingEndpoint: Boolean get() = httpStatus == 404 || (httpStatus == 200 && root == null)
+    }
 
     val isOk: Boolean get() = this is Ok
     fun getOrNull(): T? = (this as? Ok)?.data

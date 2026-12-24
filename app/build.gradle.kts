@@ -33,10 +33,10 @@ android {
         applicationId = "com.newapi.admin"
         minSdk = 26
         targetSdk = 35
-        // Every CI build gets a strictly increasing versionCode (run number + 100) so any newer artifact can be
-        // installed over an older one without bumping numbers by hand. Local builds use 100.
+        // Every CI build gets a strictly increasing versionCode (run number + 200) so any newer artifact can be
+        // installed over an older one without bumping numbers by hand. Local builds use 200.
         val ciRun = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        versionCode = 100 + (ciRun ?: 0)
+        versionCode = 200 + (ciRun ?: 0)
         versionName = "1.0.2" + (ciRun?.let { "+build.$it" } ?: "")
         vectorDrawables { useSupportLibrary = true }
     }
@@ -108,8 +108,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

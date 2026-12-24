@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Key
@@ -115,6 +116,8 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
                     HorizontalDivider()
                     MenuRow(Icons.Default.AttachMoney, "模型定价", "查看站点模型倍率与价格") { onNavigate(Routes.PRICING) }
                     if (isRoot) {
+                        HorizontalDivider()
+                        MenuRow(Icons.Default.AccountBalanceWallet, "上游对账", "上游余额、账单核对与余额预警") { onNavigate(Routes.UPSTREAM) }
                         HorizontalDivider()
                         MenuRow(Icons.Default.Tune, "系统设置", "原始配置项（仅超级管理员）") { onNavigate(Routes.OPTIONS) }
                     }
