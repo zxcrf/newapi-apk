@@ -7,6 +7,7 @@ import com.newapi.admin.data.model.AdminUser
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.data.model.UserRole
 import com.newapi.admin.data.ops.UserRisk
+import com.newapi.admin.data.ops.UserRisks
 import com.newapi.admin.data.ops.UserUsage
 import com.newapi.admin.ui.common.PagedViewModel
 import kotlinx.coroutines.Job
@@ -102,7 +103,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
                 (needle.isEmpty() || u.remark.hit() || u.display_name.hit() || u.username.hit() || u.email.hit() || u.id.toString() == needle.removePrefix("#"))
         }
         val sorted = when (f.sort) {
-            UserSort.TODAY -> hits.sortedWith(compareByDescending<AdminUser> { usage[it.username]?.today ?: 0 }.thenByDescending { it.id })
+            UserSort.TODAY -> UserRisks.byTodaySpend(hits, usage)
             UserSort.NEWEST -> hits.sortedByDescending { it.id }
             UserSort.LAST_LOGIN -> hits.sortedByDescending { it.last_login_at ?: 0 }
             UserSort.USED -> hits.sortedByDescending { it.used_quota }

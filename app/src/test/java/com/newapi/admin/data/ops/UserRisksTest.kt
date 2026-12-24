@@ -75,4 +75,11 @@ class UserRisksTest {
         )
         assertEquals(listOf(4, 3, 5, 2, 1), out.map { it.user.id })
     }
+
+    @Test
+    fun `the opening order puts today's spenders first and tolerates users without usage`() {
+        val users = listOf(user(1, 1.0), user(2, 1.0), user(3, 1.0), user(4, 1.0))
+        val usage = mapOf("u2" to UserUsage(today = 5), "u3" to UserUsage(today = 9), "u1" to UserUsage(prior = 7))
+        assertEquals(listOf(3, 2, 4, 1), UserRisks.byTodaySpend(users, usage).map { it.id })
+    }
 }

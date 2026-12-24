@@ -30,6 +30,13 @@ object UserRisks {
     const val MIN_WEEK_USD = 1.0
     const val MIN_SPIKE_USD = 2.0
 
+    /**
+     * The users tab's opening order: whoever spends most today first, the rest newest first. The fallback has to be a
+     * Long like the amounts: a bare 0 is an Int there, and comparing the two throws.
+     */
+    fun byTodaySpend(users: List<AdminUser>, usage: Map<String, UserUsage>): List<AdminUser> =
+        users.sortedWith(compareByDescending<AdminUser> { usage[it.username]?.today ?: 0L }.thenByDescending { it.id })
+
     fun windowStart(todayStart: Long): Long = todayStart - WINDOW_DAYS * 86400L
 
     /** Sums the hourly rows of `/api/data/users` per user name. */
