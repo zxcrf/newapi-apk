@@ -69,6 +69,8 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
     val state by vm.state.collectAsStateWithLifecycle()
     var quotaTarget by remember { mutableStateOf<AdminUser?>(null) }
     var unfollowTarget by remember { mutableStateOf<FollowCard?>(null) }
+    var agreementTarget by remember { mutableStateOf<FollowCard?>(null) }
+    var topUpTarget by remember { mutableStateOf<FollowCard?>(null) }
 
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
@@ -91,6 +93,15 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
             PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
                 LazyColumn(contentPadding = listPadding(24), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                     item { Summary(state.cards) }
+                    val due = state.cards.mapNotNull { it.due }
+                    if (due.isNotEmpty()) {
+                        item {
+                            Text(
+                                "${due.size} 人低于约定余额，按约定共需充值 ${Format.quota(due.sumOf { it.topUp })}",
+                                style = MaterialTheme.typography.titleSmall, color = StatusColors.warn, modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
                     item {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FollowSort.entries.forEach { s ->
@@ -99,7 +110,13 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
                         }
                     }
                     items(state.sorted, key = { it.followed.id }) { card ->
-                        FollowedUserCard(card, onQuota = { quotaTarget = card.user }, onUnfollow = { unfollowTarget = card })
+                        FollowedUserCard(
+                            card,
+                            onQuota = { quotaTarget = card.user },
+                            onUnfollow = { unfollowTarget = card },
+                            onAgreement = { agreementTarget = card },
+                            onTopUp = { topUpTarget = card },
+                        )
                     }
                 }
             }
@@ -107,6 +124,10 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
     }
 
     quotaTarget?.let { u -> QuotaDialog(u, onDismiss = { quotaTarget = null }, onConfirm = { mode, v -> vm.adjustQuota(u, mode, v); quotaTarget = null }) }
+    agreementTarget?.let { c ->
+        AgreementSheet(c, onDismiss = { agreementTarget = null }, onSave = { vm.setAgreement(c, it); agreementTarget = null })
+    }
+    topUpTarget?.let { c -> TopUpConfirm(c, onConfirm = { vm.topUpAgreed(c); topUpTarget = null }, onDismiss = { topUpTarget = null }) }
     unfollowTarget?.let { c ->
         ConfirmDialog("取消关注", "不再关注「${c.name}」？", onConfirm = { vm.unfollow(c); unfollowTarget = null }, onDismiss = { unfollowTarget = null }, confirmText = "取消关注")
     }
@@ -128,7 +149,7 @@ private fun EmptyFollows(onAddUsers: () -> Unit, modifier: Modifier = Modifier) 
 
 @Composable
 private fun Summary(cards: List<FollowCard>) {
-    val attention = cards.count { it.isOut || it.isLow }
+    val attention = cards.count { it.due != null || it.isOut || it.isLow }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             SummaryCell("余额合计", totalOf(cards) { it.user?.quota }, Modifier.weight(1f))
@@ -153,7 +174,13 @@ private fun SummaryCell(label: String, value: String, modifier: Modifier = Modif
 }
 
 @Composable
-private fun FollowedUserCard(card: FollowCard, onQuota: () -> Unit, onUnfollow: () -> Unit) {
+private fun FollowedUserCard(
+    card: FollowCard,
+    onQuota: () -> Unit,
+    onUnfollow: () -> Unit,
+    onAgreement: () -> Unit,
+    onTopUp: () -> Unit,
+) {
     var expanded by rememberSaveable(card.followed.id) { mutableStateOf(false) }
     val user = card.user
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -176,14 +203,17 @@ private fun FollowedUserCard(card: FollowCard, onQuota: () -> Unit, onUnfollow: 
             }
             val balanceColor = when {
                 card.isOut -> StatusColors.bad
-                card.isLow -> StatusColors.warn
+                card.isLow || card.due != null -> StatusColors.warn
                 else -> MaterialTheme.colorScheme.onSurface
             }
             Row(Modifier.fillMaxWidth().padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 KeyValue("余额", quotaOrDash(user?.quota), Modifier.weight(1f), valueColor = balanceColor)
                 KeyValue("今日消费", quotaOrDash(card.todayQuota), Modifier.weight(1f))
                 KeyValue("近7天", quotaOrDash(card.weekQuota), Modifier.weight(1f))
-                KeyValue("预计可用", daysLeftLabel(card), Modifier.weight(1f), valueColor = balanceColor)
+                KeyValue(
+                    "预计可用", daysLeftLabel(card), Modifier.weight(1f),
+                    valueColor = if (card.isOut) StatusColors.bad else if (card.isLow) StatusColors.warn else MaterialTheme.colorScheme.onSurface,
+                )
             }
             val line = listOfNotNull(
                 user?.let { u -> u.remark?.ifBlank { null } ?: u.display_name.takeIf { it.isNotBlank() && it != u.username } },
@@ -195,6 +225,7 @@ private fun FollowedUserCard(card: FollowCard, onQuota: () -> Unit, onUnfollow: 
                 Spacer(Modifier.height(4.dp))
                 Text(line, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp))
             }
+            AgreementRow(card, onAgreement, onTopUp)
             when {
                 card.error != null -> Notice(card.error, MaterialTheme.colorScheme.error)
                 card.loading && user == null -> Notice("加载中…", muted)
