@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
@@ -106,6 +107,8 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
             SectionTitle("管理", Modifier.padding(top = 12.dp))
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column {
+                    MenuRow(Icons.Default.Star, "我关注的用户", "集中查看余额与使用情况") { onNavigate(Routes.FOLLOWS) }
+                    HorizontalDivider()
                     MenuRow(Icons.Default.Key, "我的令牌", "当前账号的 API Key") { onNavigate(Routes.TOKENS) }
                     HorizontalDivider()
                     MenuRow(Icons.Default.CardGiftcard, "兑换码", "生成 / 管理充值兑换码") { onNavigate(Routes.REDEMPTIONS) }

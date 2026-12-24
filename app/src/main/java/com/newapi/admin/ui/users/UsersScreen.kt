@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -81,7 +83,9 @@ import com.newapi.admin.ui.theme.StatusColors
 import java.security.SecureRandom
 
 @Composable
-fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit = {}) {
+fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit = {}, onOpenFollows: () -> Unit = {}) {
+    val followed by Graph.follows.followed.collectAsStateWithLifecycle(initialValue = Graph.follows.current)
+    val followedIds = remember(followed) { followed.map { it.id }.toSet() }
     val state by vm.state.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val groups by vm.groups.collectAsStateWithLifecycle()
@@ -110,7 +114,10 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
                             placeholder = if (state.total > 0) "搜索 ${state.total} 个用户：备注 / 名称 / 邮箱 / ID" else "搜索备注 / 名称 / 邮箱 / ID",
                         )
                     },
-                    actions = { IconButton(onClick = { showCreate = true }) { Icon(Icons.Default.PersonAdd, contentDescription = "新建用户") } },
+                    actions = {
+                        IconButton(onClick = onOpenFollows) { Icon(Icons.Default.Star, contentDescription = "我关注的用户", tint = StatusColors.warn) }
+                        IconButton(onClick = { showCreate = true }) { Icon(Icons.Default.PersonAdd, contentDescription = "新建用户") }
+                    },
                     scrollBehavior = scrollBehavior,
                 )
                 FilterStrip {
@@ -146,6 +153,8 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
                     isSelf = me?.id == u.id,
                     canManage = (me?.role ?: 0) > u.role || (me?.isRoot == true && u.role < UserRole.ROOT),
                     isRoot = me?.isRoot == true,
+                    followed = u.id in followedIds,
+                    onFollow = { if (u.id in followedIds) Graph.follows.unfollow(u.id) else Graph.follows.follow(u) },
                     onQuota = { quotaTarget = u },
                     onEdit = { editTarget = u },
                     onLogs = { onOpenLogs(u.username) },
@@ -216,6 +225,8 @@ private fun UserCard(
     isSelf: Boolean,
     canManage: Boolean,
     isRoot: Boolean,
+    followed: Boolean,
+    onFollow: () -> Unit,
     onQuota: () -> Unit,
     onEdit: () -> Unit,
     onLogs: () -> Unit,
@@ -233,6 +244,10 @@ private fun UserCard(
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(user.username, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Text("#${user.id}", style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
+                }
+                IconButton(onClick = onFollow, modifier = Modifier.size(40.dp)) {
+                    if (followed) Icon(Icons.Default.Star, contentDescription = "取消关注", tint = StatusColors.warn, modifier = Modifier.size(20.dp))
+                    else Icon(Icons.Default.StarBorder, contentDescription = "关注", tint = muted, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = onQuota, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.AddCard, contentDescription = "充值", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
                 Box {
