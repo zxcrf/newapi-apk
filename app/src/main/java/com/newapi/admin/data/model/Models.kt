@@ -28,6 +28,11 @@ data class SystemStatus(
     val demo_site_enabled: Boolean = false,
     val enable_drawing: Boolean = false,
     val enable_task: Boolean = false,
+    /** When true the password must be sent RSA-encrypted (see `/api/user/login/encryption-key`). */
+    val password_login_encryption_enabled: Boolean = false,
+    val usage_stats_enabled: Boolean = false,
+    val group_monitor_enabled: Boolean = false,
+    val group_monitor_interval_minutes: Int = 0,
 )
 
 @Serializable
@@ -129,10 +134,22 @@ data class Channel(
     val openai_organization: String? = null,
     val channel_info: ChannelInfo? = null,
     val settings: String? = null,
+    /** Requests this server node currently holds on the channel (admin list only). */
+    val in_flight: Int = 0,
 ) {
     val modelList: List<String> get() = models.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     val groupList: List<String> get() = group.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** Fork: per-channel concurrency limit stored as `setting.max_concurrency`; 0 = unlimited. */
+    val maxConcurrency: Int
+        get() = settingField(setting, "max_concurrency")?.toIntOrNull() ?: 0
 }
+
+/** Reads one primitive field from a channel's `setting` JSON string. */
+fun settingField(setting: String?, key: String): String? = runCatching {
+    val obj = com.newapi.admin.data.AppJson.parseToJsonElement(setting.orEmpty().ifBlank { "{}" }) as? kotlinx.serialization.json.JsonObject
+    (obj?.get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content
+}.getOrNull()
 
 object ChannelStatus {
     const val ENABLED = 1
@@ -182,6 +199,10 @@ object LogType {
     const val REFUND = 6
     const val LOGIN = 7
 
+    /** App-only filter values for audit categories that have no `/api/log/` type. */
+    const val SECURITY = 101
+    const val TOKEN_AUDIT = 102
+
     fun label(type: Int): String = when (type) {
         TOPUP -> "充值"
         CONSUME -> "消费"
@@ -190,12 +211,27 @@ object LogType {
         ERROR -> "错误"
         REFUND -> "退款"
         LOGIN -> "登录"
+        SECURITY -> "安全"
+        TOKEN_AUDIT -> "访问令牌"
         else -> "全部"
+    }
+
+    /**
+     * Since rc.41 login, security and management events live in the audit log (`/api/audit`), not in
+     * `/api/log/`; these filter values are served from there.
+     */
+    fun auditCategory(type: Int): String? = when (type) {
+        MANAGE -> "operation"
+        LOGIN -> "login"
+        SECURITY -> "security"
+        TOKEN_AUDIT -> "access_token"
+        else -> null
     }
 
     val filterOptions: List<Pair<Int, String>> = listOf(
         ALL to "全部", CONSUME to "消费", ERROR to "错误", TOPUP to "充值",
-        MANAGE to "管理", SYSTEM to "系统", REFUND to "退款", LOGIN to "登录",
+        SYSTEM to "系统", REFUND to "退款", MANAGE to "管理", LOGIN to "登录",
+        SECURITY to "安全", TOKEN_AUDIT to "访问令牌",
     )
 }
 
@@ -241,6 +277,14 @@ data class AdminUser(
 ) {
     val roleLabel: String get() = UserRole.label(role)
     val isEnabled: Boolean get() = status == 1
+
+    /** Disabled accounts the server seeds to hold names such as "admin" (model/reserved_username.go). */
+    val isReservedPlaceholder: Boolean
+        get() = remark == RESERVED_REMARK || aff_code?.startsWith("reserved_") == true
+
+    companion object {
+        const val RESERVED_REMARK = "reserved username placeholder"
+    }
 }
 
 object UserRole {

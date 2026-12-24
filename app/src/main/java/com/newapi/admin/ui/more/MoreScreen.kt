@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
@@ -70,10 +71,7 @@ import kotlinx.coroutines.launch
 fun MoreScreen(onNavigate: (String) -> Unit) {
     val auth by Graph.store.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
     var confirmLogout by remember { mutableStateOf(false) }
-    var confirmPat by remember { mutableStateOf(false) }
-    var generatedPat by remember { mutableStateOf<String?>(null) }
     val user = auth.user
     val isRoot = user?.isRoot == true
 
@@ -96,7 +94,7 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
                         Row {
                             when (auth.mode) {
                                 AuthMode.SESSION -> InfoChip("会话登录" + if (auth.password.isNotBlank()) " · 自动续期" else "")
-                                AuthMode.PAT -> WarnChip("访问令牌")
+                                AuthMode.PAT -> WarnChip(if (auth.pat.startsWith("nap_")) "访问令牌" else "旧版访问令牌")
                                 AuthMode.NONE -> {}
                             }
                             Spacer(Modifier.width(6.dp))
@@ -109,6 +107,8 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
             SectionTitle("管理", Modifier.padding(top = 12.dp))
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column {
+                    MenuRow(Icons.Default.Star, "我关注的用户", "集中查看余额与使用情况") { onNavigate(Routes.FOLLOWS) }
+                    HorizontalDivider()
                     MenuRow(Icons.Default.Key, "我的令牌", "当前账号的 API Key") { onNavigate(Routes.TOKENS) }
                     HorizontalDivider()
                     MenuRow(Icons.Default.CardGiftcard, "兑换码", "生成 / 管理充值兑换码") { onNavigate(Routes.REDEMPTIONS) }
@@ -133,7 +133,7 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
                         }
                     }
                     HorizontalDivider()
-                    MenuRow(Icons.Default.VpnKey, "生成系统访问令牌", "用于「访问令牌」方式登录本应用或脚本调用；会使旧令牌失效") { confirmPat = true }
+                    MenuRow(Icons.Default.VpnKey, "访问令牌", "生成 / 吊销 nap_ 访问令牌，用于访问令牌登录或脚本调用") { onNavigate(Routes.ACCESS_TOKENS) }
                     HorizontalDivider()
                     MenuRow(Icons.Default.Logout, "退出登录", "清除本机保存的会话与密码", danger = true) { confirmLogout = true }
                 }
@@ -141,7 +141,7 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
 
             SectionTitle("关于", Modifier.padding(top = 12.dp))
             Text(
-                "New API 管理 v${BuildConfig.VERSION_NAME}\n针对 new-api v1.0.0-rc 系列的面板接口开发（Bearer 会话 + 刷新 Cookie / PAT）。\n所有数据均直接与你的站点通信，不经过任何第三方服务器。",
+                "New API 管理 v${BuildConfig.VERSION_NAME}\n适配 new-api v1.0.0-rc.41 及 tokengo 二开（Bearer 会话 + 刷新 Cookie / nap_ 访问令牌，敏感操作需安全验证）。\n所有数据均直接与你的站点通信，不经过任何第三方服务器。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
             )
             Spacer(Modifier.height(24.dp))
@@ -150,37 +150,6 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
 
     if (confirmLogout) {
         ConfirmDialog("退出登录", "确定退出？将清除本机保存的登录会话与密码。", onConfirm = { confirmLogout = false; scope.launch { Graph.service.logout() } }, onDismiss = { confirmLogout = false }, confirmText = "退出", destructive = true)
-    }
-    if (confirmPat) {
-        ConfirmDialog(
-            "生成系统访问令牌",
-            "将为当前账号生成新的系统访问令牌（PAT）。如果你在别处使用旧令牌，它将立即失效。",
-            onConfirm = {
-                confirmPat = false
-                scope.launch {
-                    when (val r = Graph.service.generateAccessToken()) {
-                        is ApiResult.Ok -> generatedPat = r.data
-                        is ApiResult.Err -> Graph.notify(r.message)
-                    }
-                }
-            },
-            onDismiss = { confirmPat = false },
-        )
-    }
-    generatedPat?.let { pat ->
-        AlertDialog(
-            onDismissRequest = { generatedPat = null },
-            title = { Text("系统访问令牌") },
-            text = {
-                Column {
-                    Text("请立即保存，关闭后无法再次查看。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.height(8.dp))
-                    Text(pat, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
-                }
-            },
-            confirmButton = { Button(onClick = { clipboard.setText(AnnotatedString(pat)); Graph.notify("已复制"); generatedPat = null }) { Text("复制并关闭") } },
-            dismissButton = { TextButton(onClick = { generatedPat = null }) { Text("关闭") } },
-        )
     }
 }
 

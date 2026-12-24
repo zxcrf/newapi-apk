@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -295,3 +297,57 @@ fun DetailRow(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
     }
 }
+
+/**
+ * Margin warnings from the fork's profit control: groups whose every channel would cost more than the ratio
+ * allows. Used both to confirm a blocked save (`force`) and to report warnings after a save went through.
+ */
+@Composable
+fun MarginWarningsDialog(
+    title: String,
+    warnings: List<com.newapi.admin.data.model.MarginWarning>,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScrollable(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("以下分组按新倍率计费时，没有任何渠道的成本落在利润底线之内：", style = MaterialTheme.typography.bodySmall)
+                warnings.forEach { w ->
+                    Column {
+                        Text(
+                            "${w.group} · 倍率 ${trimNumber(w.ratio)}" + if (w.enforce_mode.isNotBlank()) " · ${enforceModeLabel(w.enforce_mode)}" else "",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "成本上限 ${trimNumber(w.cost_cap)} · 最便宜渠道成本 ${trimNumber(w.cheapest_cost)}" +
+                                if (w.models.isNotEmpty()) "\n受影响模型：${w.models.take(8).joinToString("、")}${if (w.models.size > 8) " 等 ${w.models.size} 个" else ""}" else "",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onConfirm) { Text(confirmText) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+fun enforceModeLabel(mode: String): String = when (mode) {
+    "display" -> "仅展示"
+    "warn" -> "告警"
+    "exclude" -> "排除渠道"
+    else -> mode
+}
+
+fun trimNumber(v: Double): String = when {
+    v == v.toLong().toDouble() -> v.toLong().toString()
+    else -> String.format(java.util.Locale.US, "%.4g", v).trimEnd('0').trimEnd('.')
+}
+
+@Composable
+private fun Modifier.verticalScrollable(): Modifier =
+    this.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())

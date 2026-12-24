@@ -169,7 +169,7 @@ fun LoginScreen(vm: LoginViewModel = viewModel()) {
             title = { Text("两步验证") },
             text = {
                 Column {
-                    Text("请输入验证器中的 6 位动态码或备用码。", style = MaterialTheme.typography.bodyMedium)
+                    Text("请输入验证器中的 6 位动态码或备用码。（账号如只绑定了 Passkey，App 无法完成验证，请开启两步验证或改用访问令牌）", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = s.twoFactorCode,
@@ -258,7 +258,9 @@ private fun GitHubForm(s: LoginUiState, vm: LoginViewModel) {
 private fun PatForm(s: LoginUiState, vm: LoginViewModel) {
     var show by remember { mutableStateOf(false) }
     Text(
-        "在网页端「个人设置 → 安全设置」生成系统访问令牌后粘贴到此处。令牌长期有效，无需刷新。",
+        "粘贴 nap_ 开头的访问令牌（网页端「个人设置 → 访问令牌」，或本应用「更多 → 访问令牌」生成）。" +
+            "生成时请勾选本应用所需权限：渠道、分组、日志、用户、API Key、兑换码（root 另加系统设置）的查看与编辑。" +
+            "旧版 32 位令牌只在服务器升级后 30 天内可用，且无法完成管理用户等需要安全验证的操作。",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth(),

@@ -11,7 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -58,6 +62,7 @@ import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.model.ApiToken
+import com.newapi.admin.data.model.SelfGroup
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.ui.common.BadChip
 import com.newapi.admin.ui.common.ConfirmDialog
@@ -78,7 +83,36 @@ class TokensViewModel : PagedViewModel<ApiToken>(pageSize = 30) {
     private val _keyword = MutableStateFlow("")
     val keyword: StateFlow<String> = _keyword
 
-    init { refresh() }
+    /** Groups this account may put its keys in, with the ratio it pays (per-user rules applied by the server). */
+    private val _groups = MutableStateFlow<List<SelfGroup>>(emptyList())
+    val groups: StateFlow<List<SelfGroup>> = _groups
+
+    init {
+        refresh()
+        viewModelScope.launch { service.selfGroups().getOrNull()?.let { _groups.value = it } }
+    }
+
+    /** Full update (the server copies every editable field), changing only the group. */
+    fun switchGroup(t: ApiToken, group: String) {
+        val body = buildJsonObject {
+            put("id", t.id)
+            put("name", t.name)
+            put("expired_time", t.expired_time)
+            put("remain_quota", t.remain_quota)
+            put("unlimited_quota", t.unlimited_quota)
+            put("model_limits_enabled", t.model_limits_enabled)
+            put("model_limits", t.model_limits)
+            put("allow_ips", t.allow_ips)
+            put("group", group)
+            put("cross_group_retry", t.cross_group_retry)
+        }
+        viewModelScope.launch {
+            when (val r = service.updateToken(body)) {
+                is ApiResult.Ok -> { replaceItem({ it.id == t.id }) { it.copy(group = group) }; Graph.notify("${t.name} 已切换到 ${group.ifBlank { "用户分组" }}") }
+                is ApiResult.Err -> Graph.notify(r.message)
+            }
+        }
+    }
 
     override fun keyOf(item: ApiToken): Any = item.id
 
@@ -141,6 +175,7 @@ fun TokensScreen(onBack: () -> Unit, vm: TokensViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val keyword by vm.keyword.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
+    val groups by vm.groups.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<ApiToken?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -168,6 +203,8 @@ fun TokensScreen(onBack: () -> Unit, vm: TokensViewModel = viewModel()) {
             items(state.items, key = { it.id }) { t ->
                 TokenCard(
                     t,
+                    groups = groups,
+                    onGroup = { g -> vm.switchGroup(t, g) },
                     onToggle = { vm.toggle(t) },
                     onCopy = { vm.copyKey(t) { key -> clipboard.setText(AnnotatedString(key)); revealed = t.name to key; Graph.notify("已复制到剪贴板") } },
                     onDelete = { deleteTarget = t },
@@ -186,12 +223,21 @@ fun TokensScreen(onBack: () -> Unit, vm: TokensViewModel = viewModel()) {
             confirmButton = { TextButton(onClick = { clipboard.setText(AnnotatedString(key)); revealed = null }) { Text("复制并关闭") } },
         )
     }
-    if (showCreate) CreateTokenDialog(onDismiss = { showCreate = false }) { n, u, q, d, g -> vm.create(n, u, q, d, g); showCreate = false }
+    if (showCreate) CreateTokenDialog(groups, onDismiss = { showCreate = false }) { n, u, q, d, g -> vm.create(n, u, q, d, g); showCreate = false }
 }
 
 @Composable
-private fun TokenCard(t: ApiToken, onToggle: () -> Unit, onCopy: () -> Unit, onDelete: () -> Unit) {
+private fun TokenCard(t: ApiToken, groups: List<SelfGroup>, onGroup: (String) -> Unit, onToggle: () -> Unit, onCopy: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    var pickGroup by remember { mutableStateOf(false) }
+    if (pickGroup) {
+        AlertDialog(
+            onDismissRequest = { pickGroup = false },
+            title = { Text("切换分组：${t.name}") },
+            text = { GroupPicker(groups, selected = t.group, onSelect = { g -> pickGroup = false; if (g != t.group) onGroup(g) }) },
+            confirmButton = { TextButton(onClick = { pickGroup = false }) { Text("取消") } },
+        )
+    }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -214,6 +260,7 @@ private fun TokenCard(t: ApiToken, onToggle: () -> Unit, onCopy: () -> Unit, onD
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "操作") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text(if (t.status == 1) "禁用" else "启用") }, onClick = { menu = false; onToggle() })
+                        if (groups.isNotEmpty()) DropdownMenuItem(text = { Text("切换分组") }, onClick = { menu = false; pickGroup = true })
                         DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
                     }
                 }
@@ -230,7 +277,7 @@ private fun TokenCard(t: ApiToken, onToggle: () -> Unit, onCopy: () -> Unit, onD
 }
 
 @Composable
-private fun CreateTokenDialog(onDismiss: () -> Unit, onConfirm: (String, Boolean, Double, Int, String) -> Unit) {
+private fun CreateTokenDialog(groups: List<SelfGroup>, onDismiss: () -> Unit, onConfirm: (String, Boolean, Double, Int, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var unlimited by remember { mutableStateOf(true) }
     var quota by remember { mutableStateOf("10") }
@@ -248,10 +295,40 @@ private fun CreateTokenDialog(onDismiss: () -> Unit, onConfirm: (String, Boolean
                 }
                 if (!unlimited) OutlinedTextField(quota, { quota = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("额度 (USD)") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(days, { days = it.filter { c -> c.isDigit() } }, label = { Text("有效天数（0 = 永不过期）") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(group, { group = it }, label = { Text("分组（留空跟随用户）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (groups.isEmpty()) {
+                    OutlinedTextField(group, { group = it }, label = { Text("分组（留空跟随用户）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                } else {
+                    Text("分组（不选 = 跟随用户分组）", style = MaterialTheme.typography.labelMedium)
+                    GroupPicker(groups, selected = group, onSelect = { g -> group = if (g == group) "" else g })
+                }
             }
         },
         confirmButton = { Button(onClick = { onConfirm(name, unlimited, quota.toDoubleOrNull() ?: 0.0, days.toIntOrNull() ?: 0, group) }, enabled = name.isNotBlank()) { Text("创建") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+/** Selectable groups with the ratio this account pays; an exclusive ratio shows the list ratio it replaces. */
+@Composable
+private fun GroupPicker(groups: List<SelfGroup>, selected: String, onSelect: (String) -> Unit) {
+    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        groups.forEach { g ->
+            val ratio = g.ratio?.let { r ->
+                "×" + com.newapi.admin.ui.common.trimNumber(r) +
+                    (g.baseRatio?.let { b -> "（原 ×${com.newapi.admin.ui.common.trimNumber(b)}）" } ?: "") +
+                    if (g.ratioSource == "user") " 专属" else ""
+            } ?: "自动"
+            FilterChip(
+                selected = g.name == selected,
+                onClick = { onSelect(g.name) },
+                label = {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        Text("${g.name}  $ratio", style = MaterialTheme.typography.bodyMedium)
+                        if (g.description.isNotBlank() && g.description != g.name) Text(g.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }

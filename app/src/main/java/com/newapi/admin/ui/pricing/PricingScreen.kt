@@ -42,7 +42,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.api.ApiResult
+import com.newapi.admin.data.api.PricingGroup
 import com.newapi.admin.data.model.PricingModel
+import com.newapi.admin.ui.common.trimNumber
 import com.newapi.admin.ui.common.ChipRow
 import com.newapi.admin.ui.common.EmptyBox
 import com.newapi.admin.ui.common.ErrorBox
@@ -64,6 +66,8 @@ data class PricingUiState(
     val refreshing: Boolean = false,
     val error: String? = null,
     val all: List<PricingModel> = emptyList(),
+    /** Group ratios the signed-in account pays (per-user exclusive ratios applied by the server). */
+    val groups: List<PricingGroup> = emptyList(),
     val keyword: String = "",
     val vendor: String = "",
 ) {
@@ -85,7 +89,7 @@ class PricingViewModel : ViewModel() {
         viewModelScope.launch {
             _state.update { it.copy(loading = it.all.isEmpty(), refreshing = it.all.isNotEmpty(), error = null) }
             when (val r = Graph.service.pricing()) {
-                is ApiResult.Ok -> _state.update { it.copy(loading = false, refreshing = false, all = r.data.sortedBy { m -> m.model_name }) }
+                is ApiResult.Ok -> _state.update { it.copy(loading = false, refreshing = false, all = r.data.models.sortedBy { m -> m.model_name }, groups = r.data.groups) }
                 is ApiResult.Err -> _state.update { it.copy(loading = false, refreshing = false, error = if (it.all.isEmpty()) r.message else null) }.also { Graph.notify(r.message) }
             }
         }
@@ -117,6 +121,16 @@ fun PricingScreen(onBack: () -> Unit, vm: PricingViewModel = viewModel()) {
                 LazyColumn(contentPadding = listPadding(24), modifier = Modifier.fillMaxSize()) {
                     item {
                         Column(Modifier.padding(bottom = 8.dp)) {
+                            if (s.groups.isNotEmpty()) {
+                                Text("我的分组倍率", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                                    s.groups.forEach { g ->
+                                        val base = g.baseRatio
+                                        if (base != null) StatusChip("${g.name} ×${trimNumber(g.ratio)}（原 ×${trimNumber(base)}）", StatusColors.ok, StatusColors.okContainer)
+                                        else StatusChip("${g.name} ×${trimNumber(g.ratio)}", StatusColors.neutral, StatusColors.neutralContainer)
+                                    }
+                                }
+                            }
                             SearchField(s.keyword, vm::setKeyword, onSearch = {}, placeholder = "搜索模型名 / 标签")
                             if (s.vendors.isNotEmpty()) {
                                 Spacer(Modifier.height(6.dp))

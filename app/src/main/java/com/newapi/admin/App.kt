@@ -2,6 +2,7 @@ package com.newapi.admin
 
 import android.app.Application
 import android.content.Context
+import com.newapi.admin.data.FollowStore
 import com.newapi.admin.data.api.ApiClient
 import com.newapi.admin.data.api.NewApiService
 import com.newapi.admin.data.auth.PersistentCookieJar
@@ -17,6 +18,9 @@ object Graph {
     lateinit var service: NewApiService
         private set
 
+    lateinit var follows: FollowStore
+        private set
+
     /** One-line notices surfaced as snackbars by the root scaffold. */
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
@@ -27,6 +31,7 @@ object Graph {
     fun init(context: Context) {
         if (::store.isInitialized) return
         store = SessionStore(context.applicationContext)
+        follows = FollowStore(context.applicationContext, store)
         client = ApiClient(store, PersistentCookieJar(store))
         service = NewApiService(client, store)
     }
