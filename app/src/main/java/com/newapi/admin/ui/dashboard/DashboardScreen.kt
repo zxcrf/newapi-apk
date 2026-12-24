@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
@@ -48,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
+import com.newapi.admin.data.alerts.AlertConfig
+import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.AnalyticsSummary
 import com.newapi.admin.data.model.GroupMonitorStatus
 import com.newapi.admin.ui.common.BadChip
@@ -58,6 +61,7 @@ import com.newapi.admin.ui.common.WarnChip
 import com.newapi.admin.ui.common.LoadingBox
 import com.newapi.admin.ui.common.SectionTitle
 import com.newapi.admin.ui.common.StatTile
+import com.newapi.admin.ui.common.legible
 import com.newapi.admin.ui.common.listPadding
 import com.newapi.admin.ui.theme.StatusColors
 import java.text.SimpleDateFormat
@@ -65,9 +69,10 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFollows: () -> Unit, vm: DashboardViewModel = viewModel()) {
+fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFollows: () -> Unit, onOpenUpstream: () -> Unit, vm: DashboardViewModel = viewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
     val followed by Graph.follows.followed.collectAsStateWithLifecycle(initialValue = Graph.follows.current)
+    val alerts by Graph.alerts.site.collectAsStateWithLifecycle(initialValue = Graph.alerts.current)
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -110,6 +115,9 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, onOpenFo
                                 accent = MaterialTheme.colorScheme.secondary,
                             )
                         }
+                    }
+                    s.upstream?.takeIf { it.setting.enabled && it.accounts.isNotEmpty() }?.let { u ->
+                        item { UpstreamCard(u, alerts.config, onOpenUpstream) }
                     }
                     if (followed.isNotEmpty()) {
                         item {
@@ -352,6 +360,25 @@ private fun ProbeStrip(slots: List<com.newapi.admin.data.model.GroupProbeSlot>) 
                 else -> StatusColors.ok
             }
             drawRect(color, topLeft = Offset(i * (w + gap), 0f), size = Size(w, size.height))
+        }
+    }
+}
+
+/** Supplier balances in one line: the total, and whichever wallets need a top-up. */
+@Composable
+private fun UpstreamCard(data: BillingOverview, config: AlertConfig, onClick: () -> Unit) {
+    val low = data.accounts.filter { config.line(it.id, data.setting).isLow(it) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = if (low.isEmpty()) MaterialTheme.colorScheme.primary else legible(StatusColors.bad))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("上游余额", style = MaterialTheme.typography.bodyLarge)
+                if (low.isNotEmpty()) Text("余额不足：${low.joinToString("、") { it.name }}", style = MaterialTheme.typography.bodySmall, color = legible(StatusColors.bad), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(Format.credit(data.accounts.mapNotNull { it.balance }.takeIf { it.isNotEmpty() }?.sum()), style = MaterialTheme.typography.bodyMedium, color = muted)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = muted)
         }
     }
 }

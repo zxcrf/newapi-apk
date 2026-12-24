@@ -7,6 +7,7 @@ import com.newapi.admin.data.Format
 import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.api.NewApiService
 import com.newapi.admin.data.model.AnalyticsSummary
+import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.GroupMonitorStatus
 import com.newapi.admin.data.model.LogStat
 import com.newapi.admin.data.model.QuotaDataItem
@@ -44,6 +45,8 @@ data class DashboardUiState(
     /** Fork: synthetic group probes, present when `group_monitor_enabled`. */
     val monitor: GroupMonitorStatus? = null,
     val monitorWindow: String = "90m",
+    /** Fork: supplier wallets, for root on a site that reconciles its suppliers. */
+    val upstream: BillingOverview? = null,
 )
 
 class DashboardViewModel : ViewModel() {
@@ -71,6 +74,11 @@ class DashboardViewModel : ViewModel() {
             val dataD = async { service.quotaData(rangeStart, now + 60) }
             val enabledD = async { service.channels(1, 1, status = "enabled") }
             val disabledD = async { service.channels(1, 1, status = "disabled") }
+
+            launch {
+                if (Graph.store.current.user?.isRoot != true) return@launch
+                (service.upstreamOverview(1) as? ApiResult.Ok)?.let { r -> _state.update { it.copy(upstream = r.data) } }
+            }
 
             val status = statusD.await().getOrNull()
             if (status != null) Format.applyStatus(status)

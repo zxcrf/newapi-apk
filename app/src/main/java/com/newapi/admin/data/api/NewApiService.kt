@@ -10,6 +10,8 @@ import com.newapi.admin.data.model.AnalyticsSummary
 import com.newapi.admin.data.model.ApiToken
 import com.newapi.admin.data.model.AuditLog
 import com.newapi.admin.data.model.AuthBundle
+import com.newapi.admin.data.model.BillingDayDetail
+import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.CreatedAccessToken
 import com.newapi.admin.data.model.GroupDetail
@@ -401,6 +403,28 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
     /** Cost basis per channel plus the groups each one fails the margin floor for. */
     suspend fun upstreamRateSummaries(): ApiResult<List<UpstreamRateSummary>> =
         client.get("/api/channel/upstream_rate", ListSerializer(UpstreamRateSummary.serializer()))
+
+    // ------------------------------------------------------------------ supplier balances & reconciliation (fork, root only)
+
+    suspend fun upstreamOverview(days: Int): ApiResult<BillingOverview> =
+        client.get("/api/upstream-billing/overview", BillingOverview.serializer(), mapOf("days" to days))
+
+    suspend fun upstreamDayDetail(keyId: Int, day: String): ApiResult<BillingDayDetail> =
+        client.get("/api/upstream-billing/detail", BillingDayDetail.serializer(), mapOf("key_id" to keyId, "day" to day))
+
+    /** Queues a sync on the server; the overview reports `syncing` until it is done. Session logins only, as are the writes below. */
+    suspend fun startUpstreamSync(): ApiResult<Unit> = client.postUnit("/api/upstream-billing/sync")
+
+    /** Accepts the day's difference as it stands, or withdraws that. */
+    suspend fun acceptUpstreamDay(keyId: Int, day: String, accepted: Boolean, note: String): ApiResult<Unit> =
+        client.putUnit("/api/upstream-billing/ack", buildJsonObject { put("key_id", keyId); put("day", day); put("accepted", accepted); put("note", note) })
+
+    /** Stores the supplier's price of [model] on that day as the known price ratio of every channel on the key. */
+    suspend fun adoptUpstreamPrice(keyId: Int, day: String, model: String): ApiResult<Unit> =
+        client.putUnit("/api/upstream-billing/price-ratio", buildJsonObject { put("key_id", keyId); put("day", day); put("model", model) })
+
+    suspend fun renameUpstreamAccount(id: Int, name: String): ApiResult<Unit> =
+        client.putUnit("/api/upstream-billing/account/$id", buildJsonObject { put("name", name) })
 
     // ------------------------------------------------------------------ logs & stats
 

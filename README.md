@@ -13,6 +13,7 @@
 | 日志 | 时间、类型、用户、模型、渠道、令牌、分组均可点选筛选，也可在展开的日志上点“只看此…”；支持自定义时间与请求 ID；顶栏显示消费 / RPM / TPM，展开查看完整内容与附加信息；管理 / 登录 / 安全 / 访问令牌事件读取审计日志 |
 | 用户 | 按备注 / 名称 / 邮箱 / ID 边输边搜，按分组、状态、余额筛选与排序；快捷金额充值 / 扣减 / 设定余额，点选分组，随机生成密码并复制，跳转该用户日志；增删、启用禁用、提升/降级管理员；按用户设置分组可见性 / 专属倍率 / 显示名；保留用户名占位账号折叠显示 |
 | 我关注的用户 | 在用户列表点星标关注；集中查看余额、今日与近 7 天消费、预计可用天数、最近使用时间、每日消费与常用模型，可直接充值。关注列表只保存在本机，按站点区分；7 天统计依赖站点开启数据看板 |
+| 上游对账 | （tokengo 二开，仅 root）各上游钱包的余额、可用时长、花费、充值与账外变动；按密钥逐日核对上游账单与本站用量，点开看差异原因与各模型明细，可确认差异或采用价目比；后台定时检查，余额不足、计费异常或检查本身失效时发手机通知，每个钱包可单独设提醒线或关闭提醒 |
 | 更多 | 我的令牌（创建 / 启停 / 删除 / 复制 Key / 切换分组）、兑换码（批量生成 / 启停 / 清理）、模型定价（含我的分组倍率）、系统设置（原始配置项，仅 root）、访问令牌（生成 / 吊销 `nap_` 令牌）、退出登录 |
 
 宽屏（≥720dp，平板或折叠屏展开）自动切换为侧边导航栏，手机使用底部导航。
@@ -43,7 +44,14 @@ GitHub Actions（`.github/workflows/android.yml`）在每次推送时构建 debu
 - 管理 / 登录类日志已迁到 `/api/audit`；`PUT /api/user/` 会忽略 `quota`，余额修改走 `add_quota`；兑换码额度必须大于 0。
 - 服务端开启 `PASSWORD_LOGIN_ENCRYPTION_ENABLED` 时，App 会从 `/api/user/login/encryption-key` 取公钥，用 v2 信封（RSA-OAEP-SHA256 + AES-GCM）加密密码。
 - tokengo 二开接口：`/api/user/:id/group_overrides`、`/api/group/details`、`/api/channel/:id/upstream_rate`、`/api/channel/upstream_rate`、
-  `/api/analytics/summary/all`、`/api/group-monitor/status`；保存 `GroupRatio` / `GroupGroupRatio` 或用户专属倍率时如返回 `MARGIN_BELOW_FLOOR`，确认后带 `?force=1` 重存。
+  `/api/analytics/summary/all`、`/api/group-monitor/status`、`/api/upstream-billing/*`；保存 `GroupRatio` / `GroupGroupRatio` 或用户专属倍率时如返回 `MARGIN_BELOW_FLOOR`，确认后带 `?force=1` 重存。
+
+### 上游余额预警
+
+- 预警由手机定时（默认 30 分钟，最短 15 分钟）读取 `/api/upstream-billing/overview` 判断，没有推送服务器；系统省电策略可能推迟检查。
+- 站点要先开启上游对账，且只覆盖服务器能读账单的 new-api / sub2api 类上游。提醒线默认跟随站点设置，按钱包单独设置的值只存在本机。
+- 同一钱包变低时提醒一次，用完时再提醒一次，持续不足每 12 小时提醒一次；计费异常要连续两次检查都存在才提醒。
+- 立即同步、确认差异、采用价目比、改名只能用账号密码 / GitHub 登录，访问令牌登录时隐藏。
 
 ### 可选：正式签名
 
@@ -65,7 +73,7 @@ keyPassword=...
   `GET /api/oauth/github?code&state` 换取会话。站点需已在后台启用 GitHub 登录，且 OAuth App 的回调地址指向站点本身。
 - **访问令牌**：`nap_` 开头、按权限范围（scope）授权的令牌，`Authorization: Bearer <token>` 直接调用。用于本应用时需勾选：
   `profile:read`、`channel:read/operate/write/sensitive_write`、`group:read`、`log:read`、`user:read/write`、`api_key:read/write/reveal`、
-  `redemption:read/write`，root 另加 `option:read/write`，查看渠道密钥加 `channel:secret_view`，审计日志加 `audit:read`。
+  `redemption:read/write`，root 另加 `option:read/write`，上游对账加 `ops:read`，查看渠道密钥加 `channel:secret_view`，审计日志加 `audit:read`。
   「更多 → 访问令牌」生成时已按此预选。
 
 ## 目录结构

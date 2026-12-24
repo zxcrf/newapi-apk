@@ -87,6 +87,7 @@ val APP_TOKEN_SCOPES = listOf(
     "api_key:read", "api_key:write", "api_key:reveal",
     "redemption:read", "redemption:write",
     "option:read", "option:write",
+    "ops:read",
 )
 
 private val resourceLabels = mapOf(
