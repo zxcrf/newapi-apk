@@ -11,13 +11,18 @@ import androidx.work.WorkerParameters
 import com.newapi.admin.Graph
 import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.auth.SessionStore
+import com.newapi.admin.data.model.ChannelStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
-/** Reads the site's supplier balances every now and then, with the app closed too, and reports what needs attention. */
+/**
+ * Looks at the site every now and then, with the app closed too, and reports what needs attention: supplier balances
+ * for root, and for every administrator channels the server switched off, groups that are down and a site that does
+ * not answer.
+ */
 class UpstreamWatch(private val context: Context, private val session: SessionStore, private val alerts: AlertStore) {
     val notifier = AlertNotifier(context)
 
@@ -28,7 +33,7 @@ class UpstreamWatch(private val context: Context, private val session: SessionSt
         scope.launch {
             var last: Plan? = null
             combine(session.state, alerts.site) { s, site ->
-                Plan(s.baseUrl, site.config.intervalMinutes.takeIf { s.isLoggedIn && s.user?.isRoot == true && site.config.enabled })
+                Plan(s.baseUrl, site.config.intervalMinutes.takeIf { s.isLoggedIn && s.user?.isAdmin == true && site.config.enabled })
             }.distinctUntilChanged().collect { plan ->
                 if (plan.minutes == null || (last != null && last?.baseUrl != plan.baseUrl)) notifier.clear()
                 last = plan
@@ -61,21 +66,35 @@ class UpstreamWatch(private val context: Context, private val session: SessionSt
     suspend fun check() {
         val auth = session.current
         val site = alerts.current
-        if (!auth.isLoggedIn || !site.config.enabled) return
-        val result = Graph.service.upstreamOverview(CHECK_DAYS)
-        // The user may have signed out or switched sites while the request was under way.
+        val user = auth.user
+        if (!auth.isLoggedIn || !site.config.enabled || user?.isAdmin != true) return
+        val service = Graph.service
+        // A site without supplier reconciliation simply has no balances to watch.
+        val billing = if (user.isRoot) service.upstreamOverview(CHECK_DAYS).takeUnless { it is ApiResult.Err && it.isMissingEndpoint } else null
+        // Read in any case: it is also how the check learns whether the site answers at all.
+        val disabled = service.channels(1, 100, status = "disabled")
+        val monitor = if (site.config.groups && disabled is ApiResult.Ok) service.groupMonitor(GROUP_WINDOW).getOrNull() else null
+        // The user may have signed out or switched sites while the requests were under way.
         if (session.current.baseUrl != auth.baseUrl || !session.current.isLoggedIn) return
         val now = System.currentTimeMillis() / 1000
         val latest = alerts.current
+        // An answer that merely refuses, such as a token without the scope, is not an outage: there is just nothing to watch.
+        val down = (disabled as? ApiResult.Err)?.takeUnless { it.httpStatus in REFUSALS }
+        val failure = down ?: (billing as? ApiResult.Err)
         // A single 401 can also mean that the site failed to renew the session just then.
-        val signInLost = result is ApiResult.Err && result.httpStatus == 401 && latest.state.failingSince > 0
-        val outcome = when (result) {
-            is ApiResult.Ok -> AlertRules.evaluate(result.data, latest.config, latest.state, now)
-            is ApiResult.Err -> AlertRules.failed(result.message, signInLost, result.isMissingEndpoint, latest.state, now)
+        val signInLost = failure?.httpStatus == 401 && latest.state.failingSince > 0
+        val base = when {
+            failure != null -> AlertRules.failed(failure.message, signInLost, siteDown = down != null, latest.state, now)
+            billing is ApiResult.Ok -> AlertRules.evaluate(billing.data, latest.config, latest.state, now)
+            else -> AlertRules.withoutBilling(latest.state, now)
+        }
+        val outcome = if (disabled !is ApiResult.Ok) base else {
+            val auto = disabled.data.items.filter { it.status == ChannelStatus.AUTO_DISABLED }
+            AlertRules.groups(monitor, latest.config, AlertRules.channels(auto, latest.config, base))
         }
         // Without permission nothing counts as reported, so it still rings once notifications are allowed.
         if (!notifier.allowed) {
-            alerts.saveState(auth.baseUrl, latest.state.copy(checkedAt = outcome.state.checkedAt, failingSince = outcome.state.failingSince, error = outcome.state.error))
+            alerts.saveState(auth.baseUrl, latest.state.copy(checkedAt = outcome.state.checkedAt, failingSince = outcome.state.failingSince, failures = outcome.state.failures, error = outcome.state.error))
             return
         }
         alerts.saveState(auth.baseUrl, outcome.state)
@@ -90,6 +109,8 @@ class UpstreamWatch(private val context: Context, private val session: SessionSt
 
         /** Today and yesterday; yesterday's bill is only final after midnight. */
         private const val CHECK_DAYS = 2
+        private const val GROUP_WINDOW = "90m"
+        private val REFUSALS = setOf(200, 403, 404)
         val INTERVALS = listOf(15, 30, 60, 180, 360)
     }
 }

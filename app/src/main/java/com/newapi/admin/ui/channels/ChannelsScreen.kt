@@ -53,6 +53,9 @@ import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.UpstreamRateSummary
+import com.newapi.admin.data.ops.ChannelTraffic
+import com.newapi.admin.ui.common.SectionTitle
+import com.newapi.admin.ui.common.legible
 import com.newapi.admin.ui.common.BadChip
 import com.newapi.admin.ui.common.CompactTopBar
 import com.newapi.admin.ui.common.ConfirmDialog
@@ -78,13 +81,17 @@ private val sortOptions = listOf(
     "balance:desc" to "余额 ↓", "response_time:asc" to "响应最快", "test_time:desc" to "最近测试",
 )
 
+/** [onOpenLogs] takes a channel id and whether only its errors are wanted. */
 @Composable
-fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), onOpenLogs: (Int) -> Unit = {}) {
+fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), onOpenLogs: (Int, Boolean) -> Unit = { _, _ -> }) {
     val state by vm.state.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val tests by vm.tests.collectAsStateWithLifecycle()
     val groups by vm.groups.collectAsStateWithLifecycle()
     val costs by vm.costs.collectAsStateWithLifecycle()
+    val attention by vm.attention.collectAsStateWithLifecycle()
+    val troubled = attention.troubled
+    val pinned = filter.isUnfiltered && state.items.isNotEmpty() && (attention.autoDisabled.isNotEmpty() || troubled.isNotEmpty())
     var pendingDelete by remember { mutableStateOf<Channel?>(null) }
     var confirmDeleteDisabled by remember { mutableStateOf(false) }
     var testTarget by remember { mutableStateOf<Channel?>(null) }
@@ -92,6 +99,24 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
     var menuOpen by remember { mutableStateOf(false) }
     var pickType by remember { mutableStateOf(false) }
     var pickGroup by remember { mutableStateOf(false) }
+
+    val card: @Composable (Channel) -> Unit = { c ->
+        ChannelCard(
+            channel = c,
+            cost = costs[c.id],
+            test = tests[c.id],
+            traffic = attention.traffic[c.id],
+            onClick = { onEdit(c.id) },
+            onToggle = { vm.toggleStatus(c) },
+            onTest = { testTarget = c },
+            onQuickTest = { vm.test(c) },
+            onRouting = { routingTarget = c },
+            onLogs = { onOpenLogs(c.id, false) },
+            onBalance = { vm.updateBalance(c) },
+            onCopy = { vm.copy(c) },
+            onDelete = { pendingDelete = c },
+        )
+    }
 
     val listState = rememberLazyListState()
     ScrollToTopOnChange(listState, filter.toString())
@@ -141,22 +166,22 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
             modifier = Modifier.padding(padding),
             listState = listState,
             emptyText = "没有符合条件的渠道",
+            // Opening the tab answers "which channels need me" before anything is filtered or sorted.
+            header = if (!pinned) null else ({
+                item(key = "attention") { SectionTitle("需要关注 · ${attention.autoDisabled.size + troubled.size} 个") }
+                items(attention.autoDisabled, key = { "pinned-${it.id}" }) { c ->
+                    card(c)
+                    Spacer(Modifier.height(6.dp))
+                }
+                items(troubled, key = { "troubled-${it.channelId}" }) { t ->
+                    TroubledChannelCard(t, onClick = { onOpenLogs(t.channelId, true) })
+                    Spacer(Modifier.height(6.dp))
+                }
+                item(key = "everything") { SectionTitle("全部渠道") }
+            }),
         ) {
             items(state.items, key = { it.id }) { c ->
-                ChannelCard(
-                    channel = c,
-                    cost = costs[c.id],
-                    test = tests[c.id],
-                    onClick = { onEdit(c.id) },
-                    onToggle = { vm.toggleStatus(c) },
-                    onTest = { testTarget = c },
-                    onQuickTest = { vm.test(c) },
-                    onRouting = { routingTarget = c },
-                    onLogs = { onOpenLogs(c.id) },
-                    onBalance = { vm.updateBalance(c) },
-                    onCopy = { vm.copy(c) },
-                    onDelete = { pendingDelete = c },
-                )
+                card(c)
                 Spacer(Modifier.height(6.dp))
             }
         }
@@ -239,6 +264,7 @@ fun ChannelCard(
     channel: Channel,
     cost: UpstreamRateSummary?,
     test: ChannelTestState?,
+    traffic: ChannelTraffic? = null,
     onClick: () -> Unit,
     onToggle: () -> Unit,
     onTest: () -> Unit,
@@ -295,6 +321,13 @@ fun ChannelCard(
                 if (failing.isNotEmpty()) BadChip("利润不达标 ${failing.take(2).joinToString("、")}${if (failing.size > 2) " 等${failing.size}个" else ""}")
                 else if (cost != null && cost.basis.known) StatusChip("成本×${trimNumber(cost.basis.ratio)}" + if (cost.basis.stale) "（过期）" else "")
             }
+            if (channel.status == ChannelStatus.AUTO_DISABLED && (channel.statusReason.isNotBlank() || channel.statusTime > 0)) {
+                Text(
+                    listOfNotNull(channel.statusTime.takeIf { it > 0 }?.let { "${Format.relative(it)}被自动禁用" }, channel.statusReason.ifBlank { null }).joinToString("："),
+                    style = MaterialTheme.typography.bodySmall, color = legible(StatusColors.bad), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 12.dp, top = 4.dp),
+                )
+            }
             Row(Modifier.fillMaxWidth().padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 KeyValue("优先级/权重", "${channel.priority ?: 0} / ${channel.weight ?: 0}", Modifier.weight(1.15f).clickable(onClick = onRouting).padding(vertical = 6.dp), valueColor = MaterialTheme.colorScheme.primary)
                 KeyValue("余额", if (channel.balance == 0.0) "—" else Format.usd(channel.balance), Modifier.weight(1f))
@@ -314,6 +347,12 @@ fun ChannelCard(
                 "${models.size} 个模型" + if (models.isEmpty()) "" else "：" + models.take(6).joinToString(", "),
                 style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 12.dp),
             )
+            if (traffic != null && (traffic.total > 0 || traffic.ejected)) {
+                Text(
+                    trafficLine(traffic), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = if (traffic.troubled) legible(StatusColors.bad) else muted, modifier = Modifier.padding(end = 12.dp),
+                )
+            }
             if (test != null && !test.running && test.ok != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -325,6 +364,34 @@ fun ChannelCard(
                     modifier = Modifier.padding(end = 12.dp),
                 )
             }
+        }
+    }
+}
+
+/** Real requests, not the manual test: how many failed lately, and whether health routing has paused the channel. */
+private fun trafficLine(t: ChannelTraffic): String = listOfNotNull(
+    (if (t.windowMinutes > 0) "近 ${t.windowMinutes} 分钟真实流量" else "真实流量") + "：失败 ${t.failures}/${t.total}" + if (t.total > 0) "（${String.format(java.util.Locale.US, "%.1f%%", t.failurePct)}）" else "",
+    if (t.rateLimited > 0) "限流 ${t.rateLimited}" else null,
+    if (t.ttftP90Ms > 0) "首字 P90 ${Format.millis(t.ttftP90Ms)}" else null,
+    if (t.ejected) "已被路由暂停" + (if (t.ejectedUntil > System.currentTimeMillis() / 1000) "至 ${Format.logTime(t.ejectedUntil)}" else "") else null,
+).joinToString(" · ")
+
+/** An enabled channel that is failing on real traffic; a tap shows its errors. */
+@Composable
+private fun TroubledChannelCard(t: ChannelTraffic, onClick: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("#${t.channelId}", style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, softWrap = false)
+                Text(t.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                if (t.ejected) WarnChip("路由暂停") else BadChip("失败率高")
+            }
+            Text(trafficLine(t), style = MaterialTheme.typography.bodySmall, color = legible(StatusColors.bad))
+            Text(
+                listOfNotNull(t.groups.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "分组 "), t.reason.ifBlank { null }, "点开看这个渠道的错误日志").joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

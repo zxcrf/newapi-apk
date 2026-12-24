@@ -4,6 +4,8 @@ import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.BillingAccount
 import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.BillingSetting
+import com.newapi.admin.data.model.Channel
+import com.newapi.admin.data.model.GroupMonitorStatus
 import com.newapi.admin.data.model.VerdictReason
 import com.newapi.admin.data.model.VerdictStatus
 import kotlinx.serialization.Serializable
@@ -19,6 +21,10 @@ data class AlertConfig(
     val intervalMinutes: Int = 30,
     val anomalies: Boolean = true,
     val wallets: Map<Int, WalletRule> = emptyMap(),
+    /** Ring when the server switches a channel off by itself. */
+    val channels: Boolean = true,
+    /** Ring when a group's probe reports it down. */
+    val groups: Boolean = true,
 ) {
     fun rule(accountId: Int): WalletRule = wallets[accountId] ?: WalletRule()
 
@@ -48,35 +54,48 @@ data class AlertState(
     val pending: Set<String> = emptySet(),
     val troubles: Set<String> = emptySet(),
     val failingSince: Long = 0,
+    /** Checks in a row that could not reach the site. */
+    val failures: Int = 0,
     val checkedAt: Long = 0,
     val error: String = "",
+    /** Channels and groups already known to be out; null before the first look, which only takes stock. */
+    val autoDisabled: Set<Int>? = null,
+    val downGroups: Set<String>? = null,
 )
 
-data class Alert(val title: String, val lines: List<String>)
+/** [route] is the screen a tap on the notification opens. */
+data class Alert(val title: String, val lines: List<String>, val route: String = AlertRules.ROUTE_UPSTREAM)
 
 data class AlertOutcome(
     val state: AlertState,
     val low: Alert? = null,
     val anomaly: Alert? = null,
     val trouble: Alert? = null,
+    val channels: Alert? = null,
+    val groups: Alert? = null,
     /** Nothing is low, or nothing is wrong with the check, any more: an older notification can go. */
     val clearLow: Boolean = false,
     val clearTrouble: Boolean = false,
+    val clearChannels: Boolean = false,
+    val clearGroups: Boolean = false,
 )
 
 object AlertRules {
     const val REMIND_SECONDS = 12 * 3600L
-    const val UNREACHABLE_SECONDS = 2 * 3600L
+
+    /** One failed check can be the phone's own network; the second in a row is worth a ring. */
+    const val UNREACHABLE_CHECKS = 2
+    const val ROUTE_UPSTREAM = "upstream"
+    const val ROUTE_CHANNELS = "channels"
+    const val ROUTE_DASHBOARD = "dashboard"
     private const val STALE_MIN_SECONDS = 3 * 3600L
 
     /** Leaving the low state takes 10% more than the line, or a balance hovering around it would ring every time. */
     private const val RECOVERY_MARGIN = 1.1
 
     fun evaluate(data: BillingOverview, config: AlertConfig, state: AlertState, now: Long): AlertOutcome {
-        val healthy = state.copy(checkedAt = now, error = "", failingSince = 0)
-        if (!data.setting.enabled) {
-            return AlertOutcome(healthy.copy(low = emptyMap(), pending = emptySet(), troubles = emptySet(), error = "站点没有开启上游对账"), clearLow = true, clearTrouble = true)
-        }
+        val healthy = reached(state, now)
+        if (!data.setting.enabled) return withoutBilling(state, now)
 
         val watched = data.accounts.filter { !config.rule(it.id).muted }
         val low = watched.filter { config.line(it.id, data.setting).isLow(it) }.sortedBy { it.runway_hours ?: Double.MAX_VALUE }
@@ -128,18 +147,66 @@ object AlertRules {
             .associate { "wallet ${it.id}" to "${it.name}：余额已 ${Format.span(now - it.balance_at)}没有更新" }
     }
 
-    /** The overview could not be read. A short outage stays silent; a lost sign-in does not heal by itself. */
-    fun failed(message: String, signInLost: Boolean, unavailable: Boolean, state: AlertState, now: Long): AlertOutcome {
+    /** The site answered: whatever was wrong with reaching it is over. */
+    private fun reached(state: AlertState, now: Long): AlertState = state.copy(checkedAt = now, error = "", failingSince = 0, failures = 0)
+
+    /** The site is fine but has no supplier balances to read, or this account may not read them. */
+    fun withoutBilling(state: AlertState, now: Long): AlertOutcome =
+        AlertOutcome(reached(state, now).copy(low = emptyMap(), pending = emptySet(), troubles = emptySet()), clearLow = true, clearTrouble = true)
+
+    /**
+     * A check failed. [siteDown] tells a site that does not answer at all from one that only fails to give the supplier
+     * balances. The first failure stays silent; a lost sign-in does not heal by itself.
+     */
+    fun failed(message: String, signInLost: Boolean, siteDown: Boolean, state: AlertState, now: Long): AlertOutcome {
         val since = if (state.failingSince > 0) state.failingSince else now
-        val next = state.copy(failingSince = since, error = message)
+        val count = state.failures + 1
+        val next = state.copy(failingSince = since, failures = count, error = message)
+        val lasting = if (now > since) "，已持续 ${Format.span(now - since)}" else ""
         val trouble = when {
-            unavailable -> null
-            signInLost -> "signin" to Alert("登录已失效，余额预警已停止", listOf("打开 App 重新登录后会自动恢复。", message))
-            now - since >= UNREACHABLE_SECONDS -> "unreachable" to Alert("连不上站点，余额预警暂时失效", listOf("已持续 ${Format.span(now - since)}：$message"))
-            else -> null
+            signInLost -> "signin" to Alert("登录已失效，预警已停止", listOf("打开 App 重新登录后会自动恢复。", message), ROUTE_DASHBOARD)
+            count < UNREACHABLE_CHECKS -> null
+            siteDown -> "unreachable" to Alert("连不上站点", listOf("连续 $count 次检查失败$lasting：$message", "你的用户此刻可能也用不了，请尽快确认。"), ROUTE_DASHBOARD)
+            else -> "billing" to Alert("读不到上游余额，余额预警暂时失效", listOf("连续 $count 次读取失败$lasting：$message"))
         } ?: return AlertOutcome(next)
         val (id, alert) = trouble
         return AlertOutcome(next.copy(troubles = state.troubles + id), trouble = alert.takeIf { id !in state.troubles })
+    }
+
+    /**
+     * Channels the server has switched off by itself. Each rings once, when it first shows up; the first look after
+     * installing or switching this on only takes stock, because those channels are already on the opening screen.
+     */
+    fun channels(autoDisabled: List<Channel>, config: AlertConfig, outcome: AlertOutcome): AlertOutcome {
+        if (!config.channels) return outcome.copy(state = outcome.state.copy(autoDisabled = null), clearChannels = true)
+        val known = outcome.state.autoDisabled
+        val fresh = if (known == null) emptyList() else autoDisabled.filter { it.id !in known }
+        return outcome.copy(
+            state = outcome.state.copy(autoDisabled = autoDisabled.map { it.id }.toSet()),
+            channels = if (fresh.isEmpty()) null else Alert(
+                if (fresh.size == 1) "渠道被自动禁用：${fresh[0].name}" else "${fresh.size} 个渠道被自动禁用",
+                if (fresh.size == 1) listOf(fresh[0].statusReason.ifBlank { "服务器没有给出原因" }) else fresh.map { c -> c.name + if (c.statusReason.isBlank()) "" else "：${c.statusReason}" },
+                ROUTE_CHANNELS,
+            ),
+            clearChannels = autoDisabled.isEmpty(),
+        )
+    }
+
+    /** Groups whose probe says nobody can use them. [status] is null when the site has no group monitor. */
+    fun groups(status: GroupMonitorStatus?, config: AlertConfig, outcome: AlertOutcome): AlertOutcome {
+        if (!config.groups || status == null || !status.enabled) return outcome.copy(state = outcome.state.copy(downGroups = null), clearGroups = true)
+        val down = status.groups.filter { it.status == "down" }
+        val known = outcome.state.downGroups
+        val fresh = if (known == null) emptyList() else down.filter { it.group !in known }
+        return outcome.copy(
+            state = outcome.state.copy(downGroups = down.map { it.group }.toSet()),
+            groups = if (fresh.isEmpty()) null else Alert(
+                "分组故障：${fresh.joinToString("、") { it.group }}",
+                fresh.map { g -> "${g.group}：" + g.last_error.ifBlank { "探测全部失败" } },
+                ROUTE_DASHBOARD,
+            ),
+            clearGroups = down.isEmpty(),
+        )
     }
 
     private fun lowTitle(a: BillingAccount): String =

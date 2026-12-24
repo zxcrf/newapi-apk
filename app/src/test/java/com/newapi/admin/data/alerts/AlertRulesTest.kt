@@ -4,7 +4,11 @@ import com.newapi.admin.data.model.BillingAccount
 import com.newapi.admin.data.model.BillingKey
 import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.BillingSetting
+import com.newapi.admin.data.model.Channel
+import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.DayCell
+import com.newapi.admin.data.model.GroupMonitorGroup
+import com.newapi.admin.data.model.GroupMonitorStatus
 import com.newapi.admin.data.model.KeyChannel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,15 +102,87 @@ class AlertRulesTest {
     }
 
     @Test
-    fun `short outages stay silent, long ones and a lost sign-in do not`() {
-        val first = AlertRules.failed("请求超时", signInLost = false, unavailable = false, AlertState(), now)
+    fun `one failed check stays silent, the second in a row rings once`() {
+        val first = AlertRules.failed("请求超时", signInLost = false, siteDown = true, AlertState(), now)
         assertNull(first.trouble)
-        val long = AlertRules.failed("请求超时", false, false, first.state, now + AlertRules.UNREACHABLE_SECONDS)
-        assertNotNull(long.trouble)
-        assertNull(AlertRules.failed("请求超时", false, false, long.state, now + 3 * 3600).trouble)
-        assertNotNull(AlertRules.failed("已过期", true, false, first.state, now + 60).trouble)
-        assertNull(AlertRules.failed("没有此接口", false, true, first.state, now + 9 * 3600).trouble)
-        assertEquals(0, check(overview(wallet(100.0)), long.state).state.failingSince)
+        val second = AlertRules.failed("请求超时", false, true, first.state, now + 900)
+        assertEquals("连不上站点", second.trouble!!.title)
+        assertEquals(AlertRules.ROUTE_DASHBOARD, second.trouble!!.route)
+        assertTrue(second.trouble!!.lines[0].contains("连续 2 次"))
+        assertNull(AlertRules.failed("请求超时", false, true, second.state, now + 1800).trouble)
+        val back = check(overview(wallet(100.0)), second.state)
+        assertEquals(0, back.state.failures)
+        assertEquals(0, back.state.failingSince)
+        assertTrue(back.clearTrouble)
+        // After a recovery the count starts over.
+        assertNull(AlertRules.failed("请求超时", false, true, back.state, now + 3600).trouble)
+    }
+
+    @Test
+    fun `a lost sign-in rings at once, unreadable balances are not called an outage`() {
+        val first = AlertRules.failed("已过期", signInLost = false, siteDown = true, AlertState(), now)
+        assertNotNull(AlertRules.failed("已过期", true, true, first.state, now + 60).trouble)
+        val billing = AlertRules.failed("内部错误", false, siteDown = false, first.state, now + 900).trouble!!
+        assertTrue(billing.title.startsWith("读不到上游余额"))
+        assertEquals(AlertRules.ROUTE_UPSTREAM, billing.route)
+    }
+
+    private fun autoDisabled(id: Int, reason: String = "") =
+        Channel(id = id, name = "渠道$id", status = ChannelStatus.AUTO_DISABLED, other_info = if (reason.isEmpty()) null else """{"status_reason":"$reason","status_time":$now}""")
+
+    @Test
+    fun `a newly auto-disabled channel rings once with its reason, the first look only takes stock`() {
+        val start = AlertOutcome(AlertState())
+        val stock = AlertRules.channels(listOf(autoDisabled(1)), AlertConfig(), start)
+        assertNull(stock.channels)
+        assertEquals(setOf(1), stock.state.autoDisabled)
+
+        val next = AlertRules.channels(listOf(autoDisabled(1), autoDisabled(2, "余额不足")), AlertConfig(), AlertOutcome(stock.state))
+        assertEquals("渠道被自动禁用：渠道2", next.channels!!.title)
+        assertEquals(listOf("余额不足"), next.channels!!.lines)
+        assertEquals(AlertRules.ROUTE_CHANNELS, next.channels!!.route)
+        assertNull(AlertRules.channels(listOf(autoDisabled(1), autoDisabled(2)), AlertConfig(), AlertOutcome(next.state)).channels)
+
+        val healed = AlertRules.channels(emptyList(), AlertConfig(), AlertOutcome(next.state))
+        assertTrue(healed.clearChannels)
+        // Disabled again later: that is news again.
+        assertNotNull(AlertRules.channels(listOf(autoDisabled(2)), AlertConfig(), AlertOutcome(healed.state)).channels)
+    }
+
+    @Test
+    fun `switching channel alerts off forgets what was known`() {
+        val known = AlertOutcome(AlertState(autoDisabled = setOf(1)))
+        val off = AlertRules.channels(listOf(autoDisabled(1), autoDisabled(2)), AlertConfig(channels = false), known)
+        assertNull(off.channels)
+        assertNull(off.state.autoDisabled)
+        assertTrue(off.clearChannels)
+    }
+
+    private fun monitor(vararg groups: Pair<String, String>) =
+        GroupMonitorStatus(enabled = true, groups = groups.map { (name, status) -> GroupMonitorGroup(group = name, status = status, last_error = if (status == "down") "上游超时" else "") })
+
+    @Test
+    fun `a group going down rings once, degraded does not`() {
+        val stock = AlertRules.groups(monitor("vip" to "healthy", "free" to "degraded"), AlertConfig(), AlertOutcome(AlertState()))
+        assertNull(stock.groups)
+        val down = AlertRules.groups(monitor("vip" to "down", "free" to "degraded"), AlertConfig(), AlertOutcome(stock.state))
+        assertEquals("分组故障：vip", down.groups!!.title)
+        assertEquals(listOf("vip：上游超时"), down.groups!!.lines)
+        assertNull(AlertRules.groups(monitor("vip" to "down"), AlertConfig(), AlertOutcome(down.state)).groups)
+        assertTrue(AlertRules.groups(monitor("vip" to "healthy"), AlertConfig(), AlertOutcome(down.state)).clearGroups)
+        // A site without the monitor has nothing to report and nothing to remember.
+        assertNull(AlertRules.groups(null, AlertConfig(), AlertOutcome(down.state)).state.downGroups)
+    }
+
+    @Test
+    fun `an account without supplier balances keeps what it knows about channels`() {
+        val state = AlertState(low = mapOf(1 to LowMark(1, now)), troubles = setOf("unreachable"), failures = 3, failingSince = now - 60, autoDisabled = setOf(4))
+        val out = AlertRules.withoutBilling(state, now)
+        assertTrue(out.clearLow && out.clearTrouble)
+        assertTrue(out.state.low.isEmpty() && out.state.troubles.isEmpty())
+        assertEquals(0, out.state.failures)
+        assertEquals("", out.state.error)
+        assertEquals(setOf(4), out.state.autoDisabled)
     }
 
     @Test

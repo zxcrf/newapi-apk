@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -116,6 +117,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
         }
     }
 
+    val errors by vm.errors.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     ScrollToTopOnChange(listState, filter.toString())
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -177,6 +179,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             modifier = Modifier.padding(padding),
             listState = listState,
             emptyText = "该条件下没有日志",
+            header = errors?.let { digest -> { item(key = "errors") { ErrorDigestCard(digest, filter, onFilter = vm::edit) } } },
         ) {
             items(state.items, key = { it.id }) { log ->
                 LogCard(log, onFilter = vm::edit)
@@ -718,4 +721,30 @@ private fun parseOther(other: String): List<Pair<String, String>> = try {
     out
 } catch (e: Exception) {
     if (other.isBlank()) emptyList() else listOf("raw" to other)
+}
+
+/** Errors of the selected range at a glance: how many, and which channels and models they pile up on. */
+@Composable
+private fun ErrorDigestCard(digest: ErrorDigest, filter: LogFilter, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
+    val bad = legible(StatusColors.bad)
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                "${filter.rangeLabel()}有 ${digest.total} 条错误" + if (digest.total > digest.sample) "，下面按最新 ${digest.sample} 条统计" else "",
+                style = MaterialTheme.typography.bodyMedium, color = bad, fontWeight = FontWeight.Medium,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (filter.type != LogType.ERROR) AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR) } }, label = { Text("只看错误") })
+                if (filter.channel.isBlank()) digest.channels.forEach { (id, name, count) ->
+                    AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, channel = id.toString()) } }, label = { Text("渠道 $name ×$count") })
+                }
+                if (filter.modelName.isBlank()) digest.models.forEach { (model, count) ->
+                    AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, modelName = model) } }, label = { Text("$model ×$count") })
+                }
+            }
+        }
+    }
 }
