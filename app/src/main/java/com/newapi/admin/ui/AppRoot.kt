@@ -57,12 +57,14 @@ import androidx.navigation.navArgument
 import com.newapi.admin.Graph
 import com.newapi.admin.ui.channels.ChannelEditScreen
 import com.newapi.admin.ui.channels.ChannelsScreen
+import com.newapi.admin.ui.common.StepUpHost
 import com.newapi.admin.ui.dashboard.DashboardScreen
 import com.newapi.admin.ui.login.LoginScreen
 import com.newapi.admin.ui.logs.LogFilter
 import com.newapi.admin.ui.logs.LogFilterRequest
 import com.newapi.admin.ui.logs.LogsScreen
 import com.newapi.admin.ui.logs.TimeRange
+import com.newapi.admin.ui.more.AccessTokensScreen
 import com.newapi.admin.ui.more.MoreScreen
 import com.newapi.admin.ui.options.OptionsScreen
 import com.newapi.admin.ui.pricing.PricingScreen
@@ -80,6 +82,7 @@ object Routes {
     const val REDEMPTIONS = "redemptions"
     const val PRICING = "pricing"
     const val OPTIONS = "options"
+    const val ACCESS_TOKENS = "access_tokens"
     const val CHANNEL_EDIT = "channel_edit/{id}"
     fun channelEdit(id: Int) = "channel_edit/$id"
 }
@@ -115,6 +118,7 @@ fun AppRoot() {
         }
     } else {
         MainScaffold(snackbar)
+        StepUpHost()
     }
 }
 
@@ -226,5 +230,6 @@ private fun AppNavHost(nav: NavHostController) {
         composable(Routes.REDEMPTIONS) { RedemptionsScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.PRICING) { PricingScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.OPTIONS) { OptionsScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.ACCESS_TOKENS) { AccessTokensScreen(onBack = { nav.popBackStack() }) }
     }
 }

@@ -52,6 +52,7 @@ import com.newapi.admin.data.ChannelTypes
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
+import com.newapi.admin.data.model.UpstreamRateSummary
 import com.newapi.admin.ui.common.BadChip
 import com.newapi.admin.ui.common.CompactTopBar
 import com.newapi.admin.ui.common.ConfirmDialog
@@ -69,6 +70,7 @@ import com.newapi.admin.ui.common.SearchField
 import com.newapi.admin.ui.common.StatusChip
 import com.newapi.admin.ui.common.StepperField
 import com.newapi.admin.ui.common.WarnChip
+import com.newapi.admin.ui.common.trimNumber
 import com.newapi.admin.ui.theme.StatusColors
 
 private val sortOptions = listOf(
@@ -82,6 +84,7 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
     val filter by vm.filter.collectAsStateWithLifecycle()
     val tests by vm.tests.collectAsStateWithLifecycle()
     val groups by vm.groups.collectAsStateWithLifecycle()
+    val costs by vm.costs.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<Channel?>(null) }
     var confirmDeleteDisabled by remember { mutableStateOf(false) }
     var testTarget by remember { mutableStateOf<Channel?>(null) }
@@ -142,6 +145,7 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
             items(state.items, key = { it.id }) { c ->
                 ChannelCard(
                     channel = c,
+                    cost = costs[c.id],
                     test = tests[c.id],
                     onClick = { onEdit(c.id) },
                     onToggle = { vm.toggleStatus(c) },
@@ -233,6 +237,7 @@ private fun RoutingSheet(channel: Channel, onDismiss: () -> Unit, onConfirm: (Lo
 @Composable
 fun ChannelCard(
     channel: Channel,
+    cost: UpstreamRateSummary?,
     test: ChannelTestState?,
     onClick: () -> Unit,
     onToggle: () -> Unit,
@@ -279,6 +284,16 @@ fun ChannelCard(
                 channel.groupList.forEach { StatusChip(it) }
                 if (!channel.tag.isNullOrBlank()) StatusChip(channel.tag, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f))
                 channel.channel_info?.takeIf { it.is_multi_key }?.let { WarnChip("多密钥 ×${it.multi_key_size}") }
+                // Fork: in-flight requests on this node against the channel's concurrency limit.
+                val limit = channel.maxConcurrency
+                if (limit > 0 || channel.in_flight > 0) {
+                    val text = if (limit > 0) "并发 ${channel.in_flight}/$limit" else "进行中 ${channel.in_flight}"
+                    if (limit > 0 && channel.in_flight >= limit) WarnChip(text) else InfoChip(text)
+                }
+                // Fork profit control: groups for which this channel costs more than the margin floor allows.
+                val failing = cost?.failing_groups.orEmpty()
+                if (failing.isNotEmpty()) BadChip("利润不达标 ${failing.take(2).joinToString("、")}${if (failing.size > 2) " 等${failing.size}个" else ""}")
+                else if (cost != null && cost.basis.known) StatusChip("成本×${trimNumber(cost.basis.ratio)}" + if (cost.basis.stale) "（过期）" else "")
             }
             Row(Modifier.fillMaxWidth().padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 KeyValue("优先级/权重", "${channel.priority ?: 0} / ${channel.weight ?: 0}", Modifier.weight(1.15f).clickable(onClick = onRouting).padding(vertical = 6.dp), valueColor = MaterialTheme.colorScheme.primary)

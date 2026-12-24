@@ -6,6 +6,8 @@ import com.newapi.admin.Graph
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.api.NewApiService
+import com.newapi.admin.data.model.AnalyticsSummary
+import com.newapi.admin.data.model.GroupMonitorStatus
 import com.newapi.admin.data.model.LogStat
 import com.newapi.admin.data.model.QuotaDataItem
 import com.newapi.admin.data.model.SelfUser
@@ -37,6 +39,11 @@ data class DashboardUiState(
     val rangeTokens: Long = 0,
     val enabledChannels: Int = -1,
     val disabledChannels: Int = -1,
+    /** Fork: hourly usage aggregates, present when `/api/status` reports `usage_stats_enabled`. */
+    val analytics: AnalyticsSummary? = null,
+    /** Fork: synthetic group probes, present when `group_monitor_enabled`. */
+    val monitor: GroupMonitorStatus? = null,
+    val monitorWindow: String = "90m",
 )
 
 class DashboardViewModel : ViewModel() {
@@ -67,11 +74,16 @@ class DashboardViewModel : ViewModel() {
 
             val status = statusD.await().getOrNull()
             if (status != null) Format.applyStatus(status)
+            val analyticsD = async { if (status?.usage_stats_enabled == true) service.analyticsSummary(rangeStart, now + 60, "day").getOrNull() else null }
+            val monitorD = async { if (status?.group_monitor_enabled == true) service.groupMonitor(_state.value.monitorWindow).getOrNull() else null }
             val self = selfD.await().getOrNull()
             val today = todayD.await().getOrNull()
             val data = dataD.await()
             val enabled = enabledD.await().getOrNull()?.total ?: -1
             val disabled = disabledD.await().getOrNull()?.total ?: -1
+            val analytics = analyticsD.await()
+            val monitor = monitorD.await()
+            _state.update { it.copy(analytics = analytics, monitor = monitor) }
 
             when (data) {
                 is ApiResult.Ok -> {
@@ -90,6 +102,16 @@ class DashboardViewModel : ViewModel() {
                         error = if (it.status == null && status == null) data.message else null,
                         enabledChannels = enabled, disabledChannels = disabled)
                 }.also { Graph.notify(data.message) }
+            }
+        }
+    }
+
+    fun setMonitorWindow(window: String) {
+        _state.update { it.copy(monitorWindow = window) }
+        viewModelScope.launch {
+            when (val r = service.groupMonitor(window)) {
+                is ApiResult.Ok -> _state.update { it.copy(monitor = r.data) }
+                is ApiResult.Err -> Graph.notify(r.message)
             }
         }
     }

@@ -156,7 +156,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                     )
                     MenuChip(LogType.filterOptions, filter.type, { t -> vm.edit { it.copy(type = t) } }, active = filter.type != 0, label = if (filter.type == 0) "类型" else null)
                     // Conditions in use move to the front so they are visible without scrolling the strip.
-                    LogField.entries.sortedBy { filter[it].isBlank() }.forEach { field ->
+                    filter.fields.sortedBy { filter[it].isBlank() }.forEach { field ->
                         val value = filter[field]
                         PickerChip(
                             if (value.isBlank()) field.label else if (field == LogField.CHANNEL) "渠道 #$value" else value,
@@ -299,7 +299,8 @@ private fun LogFilterSheet(
         SectionTitle("类型")
         ChipRow(options = LogType.filterOptions, selected = draft.type, onSelect = { t -> onEdit { it.copy(type = t) } })
         SectionTitle("条件")
-        LogField.entries.chunked(2).forEach { pair ->
+        // The request id takes the free cell next to the last (odd) field.
+        draft.fields.chunked(2).forEach { pair ->
             Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { field -> PickerField(field.label, draft[field], onClick = { picking = field }, modifier = Modifier.weight(1f)) }
                 if (pair.size == 1) {
@@ -382,12 +383,14 @@ fun LogCard(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
                     LogType.MANAGE -> WarnChip("管理", Modifier.padding(end = 6.dp))
                     else -> StatusChip(LogType.label(log.type), modifier = Modifier.padding(end = 6.dp))
                 }
+                // Rows without a model (top-ups, audit events) are all about their text, so it gets the title and a second line.
+                val hasModel = log.model_name.isNotBlank()
                 Text(
-                    log.model_name.ifBlank { log.content.take(40).ifBlank { "—" } },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    log.model_name.ifBlank { log.content.ifBlank { "—" } },
+                    style = if (hasModel) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (hasModel) FontWeight.SemiBold else FontWeight.Normal,
                     modifier = Modifier.weight(1f),
-                    maxLines = 1,
+                    maxLines = if (hasModel) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (isUsage) {
@@ -475,7 +478,7 @@ fun LogCard(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
                         else {
                             DetailLine("模型倍率", if (extra.modelRatio > 0) "${trim(extra.modelRatio)}（输入 ${extra.pricePerM(extra.modelRatio)}/M）" else "")
                             DetailLine("补全倍率", if (extra.completionRatio > 0) "${trim(extra.completionRatio)}（输出 ${extra.pricePerM(extra.modelRatio * extra.completionRatio)}/M）" else "")
-                            DetailLine("分组倍率", if (extra.groupRatio > 0) trim(extra.groupRatio) else "")
+                            DetailLine("分组倍率", if (extra.groupRatio > 0) trim(extra.groupRatio) + extra.ratioSourceSuffix() else "")
                             DetailLine("缓存倍率", if (extra.cacheRatio > 0) trim(extra.cacheRatio) else "")
                         }
                         DetailLine("输入 tokens", groupDigits(log.prompt_tokens))
@@ -511,6 +514,8 @@ private class LogExtra(
     val modelRatio: Double,
     val completionRatio: Double,
     val groupRatio: Double,
+    /** Fork: "user" = the user's exclusive ratio, "user_group" = the user group's special ratio. */
+    val groupRatioSource: String,
     val cacheRatio: Double,
     val modelPrice: Double,
     val billingMode: String,
@@ -519,6 +524,12 @@ private class LogExtra(
     val streamEnd: String,
 ) {
     val frtSeconds: Double get() = if (frtMs > 0) frtMs / 1000.0 else 0.0
+
+    fun ratioSourceSuffix(): String = when (groupRatioSource) {
+        "user" -> "（用户专属）"
+        "user_group" -> "（用户分组特殊）"
+        else -> ""
+    }
     val cacheWrite: Long get() = if (cacheWrite5m > 0 || cacheWrite1h > 0) cacheWrite5m + cacheWrite1h else cacheWriteRaw
 
     fun tokensPerSecond(log: LogEntry): Double? =
@@ -532,7 +543,7 @@ private class LogExtra(
         if (modelPrice > 0) parts += "按次 ${Format.usd(modelPrice, 4)}"
         else if (modelRatio > 0) parts += "${pricePerM(modelRatio)} / ${pricePerM(modelRatio * (if (completionRatio > 0) completionRatio else 1.0))} /M"
         if (billingMode.isNotBlank() && billingMode != "default") parts += billingMode
-        if (groupRatio > 0 && groupRatio != 1.0) parts += "分组×${trim(groupRatio)}"
+        if (groupRatio > 0 && (groupRatio != 1.0 || groupRatioSource.isNotBlank())) parts += "分组×${trim(groupRatio)}" + ratioSourceSuffix()
         if (isMapped && upstreamModel.isNotBlank()) parts += "→ $upstreamModel"
         return parts.joinToString(" · ")
     }
@@ -560,6 +571,7 @@ private class LogExtra(
                 modelRatio = d("model_ratio"),
                 completionRatio = d("completion_ratio"),
                 groupRatio = d("group_ratio"),
+                groupRatioSource = str("group_ratio_source"),
                 cacheRatio = d("cache_ratio"),
                 modelPrice = d("model_price"),
                 billingMode = str("billing_mode"),
@@ -612,7 +624,7 @@ private fun OnlyThisRow(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> U
         LogField.CHANNEL to (if (log.channel > 0) log.channel.toString() else ""),
         LogField.TOKEN to log.token_name,
         LogField.GROUP to log.group,
-    ).filter { it.second.isNotBlank() }
+    ).filter { (field, value) -> value.isNotBlank() && (field == LogField.USER || LogType.auditCategory(log.type) == null) }
     if (values.isEmpty()) return
     DenseChips {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -684,6 +696,8 @@ private val otherLabels = mapOf(
     "request_path" to "请求路径", "text_input" to "文本输入", "text_output" to "文本输出", "image" to "图片", "audio" to "音频",
     "web_search" to "联网搜索", "user_group_ratio" to "用户分组倍率", "admin_info" to "管理信息", "stream_status" to "流状态",
     "login_method" to "登录方式", "user_agent" to "User-Agent", "op" to "操作", "audit_info" to "审计", "reason" to "原因",
+    "group_ratio_source" to "倍率来源", "admin_info.estimate_skipped" to "跳过入口预估", "admin_info.local_count_tokens" to "本地计算 tokens",
+    "action" to "动作", "route" to "接口", "status" to "HTTP 状态", "success" to "成功", "auth_method" to "认证方式",
 )
 private val prettyKeys = otherLabels.keys
 private fun otherLabel(key: String): String = otherLabels[key] ?: key

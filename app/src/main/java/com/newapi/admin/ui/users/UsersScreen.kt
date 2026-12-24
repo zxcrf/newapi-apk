@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -88,7 +89,11 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
     var quotaTarget by remember { mutableStateOf<AdminUser?>(null) }
     var editTarget by remember { mutableStateOf<AdminUser?>(null) }
     var deleteTarget by remember { mutableStateOf<AdminUser?>(null) }
+    var overridesTarget by remember { mutableStateOf<AdminUser?>(null) }
     var showCreate by remember { mutableStateOf(false) }
+    var showReserved by remember { mutableStateOf(false) }
+    // Disabled accounts the server seeds to hold names like "admin"; folded away so real users stay on top.
+    val (reserved, regular) = state.items.partition { it.isReservedPlaceholder }
     var pickGroup by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -129,7 +134,13 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
             listState = listState,
             emptyText = "没有找到用户",
         ) {
-            items(state.items, key = { it.id }) { u ->
+            if (reserved.isNotEmpty()) {
+                item(key = "reserved") {
+                    ReservedUsersCard(reserved, expanded = showReserved, onToggle = { showReserved = !showReserved })
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+            items(regular, key = { it.id }) { u ->
                 UserCard(
                     user = u,
                     isSelf = me?.id == u.id,
@@ -138,6 +149,7 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
                     onQuota = { quotaTarget = u },
                     onEdit = { editTarget = u },
                     onLogs = { onOpenLogs(u.username) },
+                    onOverrides = { overridesTarget = u },
                     onToggle = { vm.toggleEnabled(u) },
                     onPromote = { vm.promote(u) },
                     onDemote = { vm.demote(u) },
@@ -164,13 +176,38 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
             onDismiss = { editTarget = null },
             onQuota = { editTarget = null; quotaTarget = u },
             onLogs = { editTarget = null; onOpenLogs(u.username) },
+            onOverrides = { editTarget = null; overridesTarget = u },
         ) { dn, g, r, p -> vm.updateUser(u, dn, g, r, p); editTarget = null }
     }
     quotaTarget?.let { u -> QuotaDialog(u, onDismiss = { quotaTarget = null }, onConfirm = { mode, v -> vm.adjustQuota(u, mode, v); quotaTarget = null }) }
     deleteTarget?.let { u ->
         ConfirmDialog("删除用户", "确定删除用户「${u.username}」？其令牌与日志将一并失效。", onConfirm = { vm.delete(u); deleteTarget = null }, onDismiss = { deleteTarget = null }, confirmText = "删除", destructive = true)
     }
-    if (showCreate) CreateUserSheet(onDismiss = { showCreate = false }) { un, dn, pw -> vm.createUser(un, dn, pw); showCreate = false }
+    if (showCreate) CreateUserSheet(canCreateAdmin = me?.isRoot == true, onDismiss = { showCreate = false }) { un, dn, pw, role -> vm.createUser(un, dn, pw, role); showCreate = false }
+    overridesTarget?.let { u -> UserGroupOverridesSheet(u, onDismiss = { overridesTarget = null }) }
+}
+
+@Composable
+private fun ReservedUsersCard(users: List<AdminUser>, expanded: Boolean, onToggle: () -> Unit) {
+    Card(
+        onClick = onToggle,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text("保留用户名占位账号 · ${users.size} 个" + if (expanded) "" else "，点击展开", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (expanded) {
+                Text(
+                    "服务端为 admin、test、openai 等名字建的禁用账号，用于防止被注册（不区分大小写）。请勿启用或删除。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    users.forEach { u -> StatusChip("${u.username} #${u.id}", StatusColors.neutral, StatusColors.neutralContainer) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -182,6 +219,7 @@ private fun UserCard(
     onQuota: () -> Unit,
     onEdit: () -> Unit,
     onLogs: () -> Unit,
+    onOverrides: () -> Unit,
     onToggle: () -> Unit,
     onPromote: () -> Unit,
     onDemote: () -> Unit,
@@ -201,6 +239,7 @@ private fun UserCard(
                     IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.MoreVert, contentDescription = "操作", modifier = Modifier.size(20.dp)) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("查看日志") }, onClick = { menu = false; onLogs() })
+                        DropdownMenuItem(text = { Text("分组可见性 / 专属倍率") }, onClick = { menu = false; onOverrides() })
                         if (canManage && !isSelf) {
                             DropdownMenuItem(text = { Text(if (user.isEnabled) "禁用" else "启用") }, onClick = { menu = false; onToggle() })
                             if (isRoot && user.role < UserRole.ADMIN) DropdownMenuItem(text = { Text("提升为管理员") }, onClick = { menu = false; onPromote() })
@@ -277,6 +316,7 @@ private fun EditUserSheet(
     onDismiss: () -> Unit,
     onQuota: () -> Unit,
     onLogs: () -> Unit,
+    onOverrides: () -> Unit,
     onConfirm: (String, String, String, String) -> Unit,
 ) {
     var displayName by remember { mutableStateOf(user.display_name) }
@@ -284,8 +324,8 @@ private fun EditUserSheet(
     var remark by remember { mutableStateOf(user.remark.orEmpty()) }
     var password by remember { mutableStateOf("") }
     val changed = displayName != user.display_name || group != user.group.ifBlank { "default" } || remark != user.remark.orEmpty() || password.isNotEmpty()
-    // The server rejects passwords shorter than 8 characters.
-    val passwordOk = password.isEmpty() || password.length >= 8
+    // The server accepts 8 to 128 characters.
+    val passwordOk = password.isEmpty() || password.length in 8..128
     FormSheet(
         title = user.username,
         subtitle = "#${user.id} · 余额 ${Format.quota(user.quota)} · 已用 ${Format.quota(user.used_quota)}",
@@ -295,9 +335,10 @@ private fun EditUserSheet(
         onConfirm = { onConfirm(displayName, group, remark, password) },
     ) {
         DenseChips {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(onClick = onQuota, label = { Text("充值 / 调整余额") }, leadingIcon = { Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(18.dp)) })
-                AssistChip(onClick = onLogs, label = { Text("查看日志") }, leadingIcon = { Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp)) })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistChip(onClick = onQuota, label = { Text("充值 / 扣减") }, leadingIcon = { Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(18.dp)) })
+                AssistChip(onClick = onLogs, label = { Text("日志") }, leadingIcon = { Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp)) })
+                AssistChip(onClick = onOverrides, label = { Text("专属倍率") }, leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) })
             }
         }
         SectionTitle("分组")
@@ -311,12 +352,13 @@ private fun EditUserSheet(
             OutlinedTextField(remark, { remark = it }, label = { Text("备注") }, singleLine = true, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(4.dp))
-        PasswordField(password, { password = it }, "重置密码（留空不改）")
+        PasswordField(password, { password = it }, "重置密码（留空不改，需安全验证）")
     }
 }
 
 @Composable
-private fun CreateUserSheet(onDismiss: () -> Unit, onConfirm: (String, String, String) -> Unit) {
+private fun CreateUserSheet(canCreateAdmin: Boolean, onDismiss: () -> Unit, onConfirm: (String, String, String, Int) -> Unit) {
+    var role by remember { mutableStateOf(UserRole.COMMON) }
     var username by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -324,15 +366,17 @@ private fun CreateUserSheet(onDismiss: () -> Unit, onConfirm: (String, String, S
         title = "新建用户",
         onDismiss = onDismiss,
         confirmText = "创建",
-        confirmEnabled = username.isNotBlank() && password.length >= 8,
-        onConfirm = { onConfirm(username, displayName, password) },
+        confirmEnabled = username.isNotBlank() && password.length in 8..128,
+        onConfirm = { onConfirm(username, displayName, password, role) },
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(username, { username = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.weight(1f))
             OutlinedTextField(displayName, { displayName = it }, label = { Text("显示名称（可选）") }, singleLine = true, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(4.dp))
-        PasswordField(password, { password = it }, "密码（至少 8 位）")
+        PasswordField(password, { password = it }, "密码（8–128 位）")
+        if (canCreateAdmin) ChipRow(options = listOf(UserRole.COMMON to "普通用户", UserRole.ADMIN to "管理员（需安全验证）"), selected = role, onSelect = { role = it })
+        Text("admin、test、openai 等保留名（不区分大小写）无法注册", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

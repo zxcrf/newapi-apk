@@ -45,7 +45,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.data.Format
+import com.newapi.admin.data.model.AnalyticsSummary
+import com.newapi.admin.data.model.GroupMonitorStatus
+import com.newapi.admin.ui.common.BadChip
 import com.newapi.admin.ui.common.ErrorBox
+import com.newapi.admin.ui.common.OkChip
+import com.newapi.admin.ui.common.StatusChip
+import com.newapi.admin.ui.common.WarnChip
 import com.newapi.admin.ui.common.LoadingBox
 import com.newapi.admin.ui.common.SectionTitle
 import com.newapi.admin.ui.common.StatTile
@@ -131,6 +137,21 @@ fun DashboardScreen(onOpenChannels: () -> Unit, onOpenLogs: () -> Unit, vm: Dash
                             }
                         }
                     }
+                    s.analytics?.let { a ->
+                        item { SectionTitle("用量统计（${s.rangeDays} 天）") }
+                        item { AnalyticsCard(a) }
+                    }
+                    s.monitor?.takeIf { it.enabled }?.let { m ->
+                        item {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                SectionTitle("分组监控", Modifier.weight(1f))
+                                listOf("90m" to "90分", "24h" to "24时", "7d" to "7天", "30d" to "30天").forEach { (w, label) ->
+                                    FilterChip(selected = s.monitorWindow == w, onClick = { vm.setMonitorWindow(w) }, label = { Text(label) }, modifier = Modifier.padding(start = 4.dp))
+                                }
+                            }
+                        }
+                        item { GroupMonitorCard(m) }
+                    }
                     if (s.models.isNotEmpty()) {
                         item { SectionTitle("模型消费排行") }
                         item {
@@ -215,6 +236,105 @@ private fun BarChart(points: List<DayPoint>, modifier: Modifier = Modifier) {
                 val layout = textMeasurer.measure(labels[i], labelStyle)
                 drawText(layout, topLeft = Offset(slot * i + (slot - layout.size.width) / 2, chartHeight + 2.dp.toPx()))
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Fork usage analytics: token mix, cache hit rate and the per-group ranking quota_data cannot provide. */
+@Composable
+private fun AnalyticsCard(a: AnalyticsSummary) {
+    val t = a.totals
+    val cacheRate = if (t.prompt_tokens > 0) t.cache_read_tokens * 100.0 / t.prompt_tokens else 0.0
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth()) {
+                MiniStat("请求", Format.number(t.request_count), Modifier.weight(1f))
+                MiniStat("输入", Format.number(t.prompt_tokens), Modifier.weight(1f))
+                MiniStat("输出", Format.number(t.completion_tokens), Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth()) {
+                MiniStat("缓存读", Format.number(t.cache_read_tokens), Modifier.weight(1f), color = StatusColors.ok)
+                MiniStat("缓存写", Format.number(t.cache_write_tokens), Modifier.weight(1f))
+                MiniStat("缓存命中率", String.format(Locale.US, "%.1f%%", cacheRate), Modifier.weight(1f), color = if (cacheRate > 0) StatusColors.ok else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (a.by_group.isNotEmpty()) {
+                Text("分组消费", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                val max = a.by_group.maxOf { it.quota }.coerceAtLeast(1)
+                a.by_group.sortedByDescending { it.quota }.take(8).forEach { g ->
+                    Column {
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(g.name.ifBlank { "(无分组)" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${Format.number(g.request_count)} 次 · ${Format.quota(g.quota)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        }
+                        LinearProgressIndicator(progress = { g.quota.toFloat() / max }, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Fork group monitor: availability and first-token latency of the synthetic probe per group. */
+@Composable
+private fun GroupMonitorCard(m: GroupMonitorStatus) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            if (m.groups.isEmpty()) Text("没有监控中的分组", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp))
+            m.groups.forEach { g ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(g.group, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        when (g.status) {
+                            "healthy" -> OkChip("正常")
+                            "degraded" -> WarnChip("降级")
+                            "down" -> BadChip("故障")
+                            else -> StatusChip("未知", StatusColors.neutral, StatusColors.neutralContainer)
+                        }
+                    }
+                    Text(
+                        listOfNotNull(
+                            g.model.ifBlank { null },
+                            "×${com.newapi.admin.ui.common.trimNumber(g.group_ratio)}" + (g.base_group_ratio?.let { " (原 ×${com.newapi.admin.ui.common.trimNumber(it)})" } ?: ""),
+                            if (g.sample_count > 0) String.format(Locale.US, "可用 %.1f%% (%d/%d)", g.availability_pct, g.success_count, g.sample_count) else "暂无探测",
+                            if (g.avg_ttft_ms > 0) "首字 ${Format.millis(g.avg_ttft_ms.toLong())}" else null,
+                            g.cache_rate_pct?.let { String.format(Locale.US, "缓存 %.0f%%", it) },
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (g.last_error.isNotBlank() && g.status != "healthy") {
+                        Text(g.last_error, style = MaterialTheme.typography.bodySmall, color = StatusColors.bad, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    ProbeStrip(g.strip)
+                }
+            }
+        }
+    }
+}
+
+/** One cell per probe / time bucket: green ok, amber slow, red failed, grey empty. */
+@Composable
+private fun ProbeStrip(slots: List<com.newapi.admin.data.model.GroupProbeSlot>) {
+    if (slots.isEmpty()) return
+    val empty = MaterialTheme.colorScheme.outlineVariant
+    Canvas(Modifier.fillMaxWidth().height(8.dp).padding(top = 2.dp)) {
+        val gap = 2.dp.toPx()
+        val w = (size.width - gap * (slots.size - 1)) / slots.size
+        slots.forEachIndexed { i, slot ->
+            val color = when {
+                slot.count == 0 -> empty
+                slot.ok_count < slot.count -> StatusColors.bad
+                slot.slow_count > 0 -> StatusColors.warn
+                else -> StatusColors.ok
+            }
+            drawRect(color, topLeft = Offset(i * (w + gap), 0f), size = Size(w, size.height))
         }
     }
 }

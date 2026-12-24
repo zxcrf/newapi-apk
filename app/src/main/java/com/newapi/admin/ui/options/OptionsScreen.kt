@@ -44,7 +44,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.Graph
 import com.newapi.admin.data.api.ApiResult
+import com.newapi.admin.data.model.MarginWarning
 import com.newapi.admin.data.model.OptionItem
+import com.newapi.admin.ui.common.MarginWarningsDialog
 import com.newapi.admin.ui.common.EmptyBox
 import com.newapi.admin.ui.common.ErrorBox
 import com.newapi.admin.ui.common.InputDialog
@@ -62,6 +64,10 @@ data class OptionsUiState(
     val error: String? = null,
     val all: List<OptionItem> = emptyList(),
     val keyword: String = "",
+    /** A ratio save the server refused because it breaks a margin floor; confirmed with `force`. */
+    val blocked: Pair<OptionItem, List<MarginWarning>>? = null,
+    /** Warnings returned by a save that went through. */
+    val warnings: List<MarginWarning>? = null,
 ) {
     val filtered: List<OptionItem>
         get() = all.filter { keyword.isBlank() || it.key.contains(keyword, ignoreCase = true) || it.value.contains(keyword, ignoreCase = true) }
@@ -85,14 +91,25 @@ class OptionsViewModel : ViewModel() {
 
     fun setKeyword(v: String) = _state.update { it.copy(keyword = v) }
 
-    fun save(key: String, value: String) {
+    fun save(key: String, value: String, force: Boolean = false) {
         viewModelScope.launch {
-            when (val r = Graph.service.updateOption(key, value)) {
-                is ApiResult.Ok -> { _state.update { s -> s.copy(all = s.all.map { if (it.key == key) it.copy(value = value) else it }) }; Graph.notify("已保存 $key") }
-                is ApiResult.Err -> Graph.notify(r.message)
+            when (val r = Graph.service.updateOption(key, value, force)) {
+                is ApiResult.Ok -> {
+                    _state.update { s -> s.copy(all = s.all.map { if (it.key == key) it.copy(value = value) else it }, warnings = r.data.ifEmpty { null }) }
+                    Graph.notify("已保存 $key")
+                }
+                is ApiResult.Err -> {
+                    if (r.code == "MARGIN_BELOW_FLOOR") {
+                        _state.update { it.copy(blocked = OptionItem(key, value) to Graph.service.marginWarnings(r.root?.get("data"))) }
+                    } else {
+                        Graph.notify(r.message)
+                    }
+                }
             }
         }
     }
+
+    fun dismissWarnings() = _state.update { it.copy(blocked = null, warnings = null) }
 }
 
 private val sensitiveHints = listOf("Secret", "Token", "Password", "Key", "SMTP")
@@ -134,6 +151,18 @@ fun OptionsScreen(onBack: () -> Unit, vm: OptionsViewModel = viewModel()) {
                 }
             }
         }
+    }
+    s.blocked?.let { (o, w) ->
+        MarginWarningsDialog(
+            title = "保存 ${o.key} 会跌破利润底线",
+            warnings = w,
+            confirmText = "仍然保存",
+            onConfirm = { vm.dismissWarnings(); vm.save(o.key, o.value, force = true) },
+            onDismiss = vm::dismissWarnings,
+        )
+    }
+    s.warnings?.let { w ->
+        MarginWarningsDialog(title = "已保存，但有分组低于利润底线", warnings = w, confirmText = "知道了", onConfirm = vm::dismissWarnings, onDismiss = vm::dismissWarnings)
     }
     editing?.let { o ->
         InputDialog(
