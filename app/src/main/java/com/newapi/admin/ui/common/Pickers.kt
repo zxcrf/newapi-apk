@@ -4,6 +4,7 @@ package com.newapi.admin.ui.common
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,12 +49,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -113,6 +118,14 @@ fun <T> MenuChip(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> U
     }
 }
 
+/** Takes the focus a freshly opened sheet would otherwise hand to its first text field, which would pop up the keyboard. */
+@Composable
+private fun Modifier.initialFocus(): Modifier {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { requester.requestFocus() }
+    return focusRequester(requester).focusable()
+}
+
 /**
  * Bottom sheet form. The confirm button sits in the header so it stays reachable while the keyboard is open and no
  * matter how long the content is.
@@ -131,7 +144,7 @@ fun FormSheet(
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.initialFocus())
                     if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(onClick = onConfirm, enabled = confirmEnabled) { Text(confirmText) }
@@ -219,7 +232,7 @@ fun MultiPickerSheet(
 @Composable
 private fun PickerHeader(title: String, loading: Boolean, actions: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).initialFocus())
         if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
         actions()
     }
@@ -265,7 +278,7 @@ fun PickerField(label: String, value: String, onClick: () -> Unit, modifier: Mod
             label = { Text(label) },
             placeholder = { Text(placeholder) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusProperties { canFocus = false },
         )
         // Transparent overlay captures the tap because a read-only text field swallows clicks.
         Box(Modifier.matchParentSize().clickable(onClick = onClick))

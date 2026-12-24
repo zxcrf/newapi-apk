@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -418,12 +419,15 @@ fun LogCard(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
                 val extra = remember(log.id) { LogExtra.from(log) }
                 val ratio = if (log.prompt_tokens > 0) extra.cacheRead * 100.0 / log.prompt_tokens else 0.0
                 val hasCache = extra.cacheRead > 0
+                // Narrow screens and large fonts get one-character labels, so the figures themselves are never cut off.
+                val config = LocalConfiguration.current
+                val short = config.screenWidthDp / config.fontScale < 360
                 Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Metric("入", compactTokens(log.prompt_tokens), Modifier.weight(1f))
+                    Metric("入", compactTokens(log.prompt_tokens), Modifier.weight(0.94f))
                     Metric("出", compactTokens(log.completion_tokens), Modifier.weight(1f))
-                    Metric("缓存", if (hasCache) compactTokens(extra.cacheRead) + String.format(java.util.Locale.US, " %.0f%%", ratio) else "—", Modifier.weight(1.7f), color = if (hasCache) legible(StatusColors.ok) else muted)
-                    Metric("首字", if (log.is_stream && extra.frtSeconds > 0) fmtSeconds(extra.frtSeconds) else "—", Modifier.weight(1.05f), color = if (log.is_stream) frtColor(extra.frtSeconds) else muted)
-                    Metric("耗时", if (log.use_time > 0) "${log.use_time}s" else "—", Modifier.weight(1.05f), color = durationColor(log.use_time))
+                    Metric("缓存", if (hasCache) compactTokens(extra.cacheRead) + String.format(java.util.Locale.US, " %.0f%%", ratio) else "—", Modifier.weight(1.8f), color = if (hasCache) legible(StatusColors.ok) else muted)
+                    Metric(if (short) "首" else "首字", if (log.is_stream && extra.frtSeconds > 0) fmtSeconds(extra.frtSeconds) else "—", Modifier.weight(if (short) 0.84f else 1.08f), color = if (log.is_stream) frtColor(extra.frtSeconds) else muted)
+                    Metric(if (short) "耗" else "耗时", if (log.use_time > 0) "${log.use_time}s" else "—", Modifier.weight(if (short) 0.88f else 1.1f), color = durationColor(log.use_time))
                 }
             } else if (log.content.isNotBlank() && log.model_name.isNotBlank() && !expanded) {
                 Text(log.content, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
