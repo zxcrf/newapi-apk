@@ -195,11 +195,17 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
         }
     }
 
-    val fieldPicker: @Composable (LogField, String, (String) -> Unit, () -> Unit) -> Unit = { field, current, onPick, onDismiss ->
-        LogFieldPicker(field, current, state.items, pickerData, pickerLoading, onLoad = vm::loadPickerData, onPick = onPick, onDismiss = onDismiss)
+    val fieldPicker: @Composable (LogField, LogFilter, (String) -> Unit, () -> Unit) -> Unit = { field, conditions, onPick, onDismiss ->
+        if (field == LogField.MODEL) {
+            val choices by vm.modelChoices.collectAsStateWithLifecycle()
+            LaunchedEffect(conditions) { vm.loadModelChoices(conditions) }
+            LogModelPicker(conditions.modelName, choices, onPick, onDismiss)
+        } else {
+            LogFieldPicker(field, conditions[field], state.items, pickerData, pickerLoading, onLoad = vm::loadPickerData, onPick = onPick, onDismiss = onDismiss)
+        }
     }
     picking?.let { field ->
-        fieldPicker(field, filter[field], { v -> picking = null; vm.edit { it.with(field, v) } }, { picking = null })
+        fieldPicker(field, filter, { v -> picking = null; vm.edit { it.with(field, v) } }, { picking = null })
     }
     if (showSheet) {
         LogFilterSheet(
@@ -212,6 +218,25 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             fieldPicker = fieldPicker,
         )
     }
+}
+
+/** Offers only models that can lead somewhere: those in the matching logs, or those the site serves. */
+@Composable
+private fun LogModelPicker(current: String, choices: ModelChoices?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val options = remember(choices, current) {
+        choices?.let { (listOf(current).filter { c -> c.isNotBlank() && c !in it.models } + it.models).map { m -> PickerOption(m, m) } }.orEmpty()
+    }
+    PickerSheet(
+        title = "按模型筛选",
+        options = options,
+        selected = current,
+        onPick = onPick,
+        onDismiss = onDismiss,
+        onClear = if (current.isNotBlank()) ({ onPick("") }) else null,
+        onCustom = onPick,
+        loading = choices == null,
+        note = choices?.note.orEmpty(),
+    )
 }
 
 /** Offers values seen in the rows on screen first, then everything known to the server. Picking "" clears the field. */
@@ -239,7 +264,7 @@ private fun LogFieldPicker(
         }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
         val known = when (field) {
             LogField.USER -> data.users
-            LogField.MODEL -> data.models
+            LogField.MODEL -> emptyList()
             LogField.CHANNEL -> data.channels.map { it.first.toString() }
             LogField.TOKEN -> emptyList()
             LogField.GROUP -> data.groups
@@ -271,7 +296,7 @@ private fun LogFilterSheet(
     onReset: () -> Unit,
     onApply: () -> Unit,
     onDismiss: () -> Unit,
-    fieldPicker: @Composable (LogField, String, (String) -> Unit, () -> Unit) -> Unit,
+    fieldPicker: @Composable (LogField, LogFilter, (String) -> Unit, () -> Unit) -> Unit,
 ) {
     val zone = ZoneId.systemDefault()
     var startDate by remember { mutableStateOf(if (draft.customStart > 0) Instant.ofEpochSecond(draft.customStart).atZone(zone).toLocalDate() else LocalDate.now()) }
@@ -324,7 +349,7 @@ private fun LogFilterSheet(
     }
 
     picking?.let { field ->
-        fieldPicker(field, draft[field], { v -> picking = null; onEdit { it.with(field, v) } }, { picking = null })
+        fieldPicker(field, draft, { v -> picking = null; onEdit { it.with(field, v) } }, { picking = null })
     }
     editingStart?.let { isStart ->
         val initial = if (isStart) startTime else endTime
