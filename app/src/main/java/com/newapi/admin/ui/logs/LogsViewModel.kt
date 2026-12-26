@@ -41,8 +41,8 @@ enum class TimeRange(val label: String, val seconds: Long) {
         java.time.LocalDate.now().minusDays(daysAgo).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
 }
 
-/** Conditions that can be picked from a list instead of typed. */
-enum class LogField(val label: String) { USER("用户"), MODEL("模型"), CHANNEL("渠道"), TOKEN("令牌"), GROUP("分组") }
+/** Conditions that can be picked from a list instead of typed, in the order the page offers them. */
+enum class LogField(val label: String) { GROUP("分组"), USER("用户"), CHANNEL("渠道"), MODEL("模型"), TOKEN("令牌") }
 
 /** Hand-over slot used by other tabs to open the log list with a filter already applied. */
 object LogFilterRequest {

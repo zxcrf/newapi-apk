@@ -664,11 +664,11 @@ private fun Metric(label: String, value: String, modifier: Modifier = Modifier, 
 @Composable
 private fun OnlyThisRow(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
     val values = listOf(
-        LogField.USER to log.username,
-        LogField.MODEL to log.model_name,
-        LogField.CHANNEL to (if (log.channel > 0) log.channel.toString() else ""),
-        LogField.TOKEN to log.token_name,
         LogField.GROUP to log.group,
+        LogField.USER to log.username,
+        LogField.CHANNEL to (if (log.channel > 0) log.channel.toString() else ""),
+        LogField.MODEL to log.model_name,
+        LogField.TOKEN to log.token_name,
     ).filter { (field, value) -> value.isNotBlank() && (field == LogField.USER || LogType.auditCategory(log.type) == null) }
     if (values.isEmpty()) return
     DenseChips {
