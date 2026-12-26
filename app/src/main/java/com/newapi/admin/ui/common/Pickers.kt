@@ -175,6 +175,7 @@ fun <T> PickerSheet(
     onClear: (() -> Unit)? = null,
     onCustom: ((String) -> Unit)? = null,
     loading: Boolean = false,
+    note: String = "",
 ) {
     var query by remember { mutableStateOf("") }
     val typed = query.trim()
@@ -190,6 +191,7 @@ fun <T> PickerSheet(
             if (onCustom != null && typed.isNotEmpty() && options.none { it.label == typed }) {
                 TextButton(onClick = { onCustom(typed) }) { Text("使用「$typed」", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
+            if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
             if (shown.isEmpty() && !loading) {
                 Text("没有可选项", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
             }

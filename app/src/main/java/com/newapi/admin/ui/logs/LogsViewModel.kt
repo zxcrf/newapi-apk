@@ -41,8 +41,8 @@ enum class TimeRange(val label: String, val seconds: Long) {
         java.time.LocalDate.now().minusDays(daysAgo).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
 }
 
-/** Conditions that can be picked from a list instead of typed. */
-enum class LogField(val label: String) { USER("用户"), MODEL("模型"), CHANNEL("渠道"), TOKEN("令牌"), GROUP("分组") }
+/** Conditions that can be picked from a list instead of typed, in the order the page offers them. */
+enum class LogField(val label: String) { GROUP("分组"), USER("用户"), CHANNEL("渠道"), MODEL("模型"), TOKEN("令牌") }
 
 /** Hand-over slot used by other tabs to open the log list with a filter already applied. */
 object LogFilterRequest {
@@ -82,6 +82,9 @@ data class LogFilter(
     val fields: List<LogField>
         get() = if (LogType.auditCategory(type) != null) listOf(LogField.USER) else LogField.entries
 
+    /** Nothing narrows the list: the time is the default or unlimited, and no condition is set. */
+    fun isUnconditional(): Boolean = this == LogFilter() || this == LogFilter(range = TimeRange.ALL)
+
     fun rangeLabel(): String =
         if (range == TimeRange.CUSTOM) "${com.newapi.admin.data.Format.timeShort(customStart)} ~ ${com.newapi.admin.data.Format.timeShort(customEnd)}" else range.label
 }
@@ -89,7 +92,6 @@ data class LogFilter(
 /** Everything the pickers can offer besides what the visible log rows already reveal. */
 data class LogPickerData(
     val users: List<String> = emptyList(),
-    val models: List<String> = emptyList(),
     val channels: List<Pair<Int, String>> = emptyList(),
     val groups: List<String> = emptyList(),
 )
@@ -126,7 +128,6 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
         _pickerLoading.value = true
         viewModelScope.launch {
             val now = System.currentTimeMillis() / 1000
-            val models = async { service.knownModelNames().getOrNull() }
             val groups = async { service.groups().getOrNull() }
             // Users of the last week, biggest spenders first: those are the ones worth filtering by.
             val users = async {
@@ -138,13 +139,34 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
             val old = _pickerData.value
             val data = LogPickerData(
                 users = users.await() ?: old.users,
-                models = models.await() ?: old.models,
                 channels = channels.await() ?: old.channels,
                 groups = groups.await() ?: old.groups,
             )
             _pickerData.value = data
-            if (data.models.isNotEmpty() && data.channels.isNotEmpty()) pickerLoadedAt = System.currentTimeMillis()
+            if (data.groups.isNotEmpty() && data.channels.isNotEmpty()) pickerLoadedAt = System.currentTimeMillis()
             _pickerLoading.value = false
+        }
+    }
+
+    private val logModels = LogModels(service)
+    private val _modelChoices = MutableStateFlow<ModelChoices?>(null)
+    /** Null while they are being looked up. */
+    val modelChoices: StateFlow<ModelChoices?> = _modelChoices
+    private var modelsFor: LogFilter? = null
+    private var modelsLoadedAt = 0L
+    private var modelsJob: Job? = null
+
+    /** Looks up the models that fit the other conditions of [f]; the answer is kept for a minute. */
+    fun loadModelChoices(f: LogFilter) {
+        val conditions = f.copy(modelName = "")
+        if (modelsFor == conditions && (modelsJob?.isActive == true || System.currentTimeMillis() - modelsLoadedAt < 60_000)) return
+        modelsJob?.cancel()
+        modelsFor = conditions
+        _modelChoices.value = null
+        modelsJob = viewModelScope.launch {
+            val choices = if (conditions.isUnconditional()) logModels.supplied() else logModels.matching(query(conditions))
+            modelsLoadedAt = if (choices.failed) 0 else System.currentTimeMillis()
+            _modelChoices.value = choices
         }
     }
 
@@ -158,8 +180,7 @@ class LogsViewModel : PagedViewModel<LogEntry>(pageSize = 30) {
         return out.distinctBy { it.first }.ifEmpty { null }
     }
 
-    private fun query(): NewApiService.LogQuery {
-        val f = _filter.value
+    private fun query(f: LogFilter = _filter.value): NewApiService.LogQuery {
         val now = System.currentTimeMillis() / 1000
         return NewApiService.LogQuery(
             type = f.type,

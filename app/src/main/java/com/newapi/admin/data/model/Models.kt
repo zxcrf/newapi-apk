@@ -260,6 +260,16 @@ data class QuotaDataItem(
     val quota: Long = 0,
 )
 
+/** Usage totals of `/api/data/flow` per user, group, channel and model (and per token for the root account). */
+@Serializable
+data class FlowUsage(
+    val use_group: String = "",
+    val channel_id: Int = 0,
+    val token_name: String = "",
+    val model_name: String = "",
+    val count: Long = 0,
+)
+
 @Serializable
 data class AdminUser(
     val id: Int = 0,

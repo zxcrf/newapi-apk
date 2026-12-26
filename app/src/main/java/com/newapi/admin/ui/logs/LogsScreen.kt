@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class)
 
 package com.newapi.admin.ui.logs
 
@@ -7,8 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +30,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -132,12 +131,16 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                 CompactTopBar(
                     scrollBehavior = scrollBehavior,
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (state.total > 0) "日志 ${state.total}" else "日志", maxLines = 1, softWrap = false)
-                            stat?.let { st ->
-                                Spacer(Modifier.width(12.dp))
+                        // Two short lines instead of one long one, so no figure is ever cut off next to the buttons.
+                        Column {
+                            val total = if (state.total > 0) "日志 ${state.total}" else "日志"
+                            Text(
+                                stat?.let { "$total · ${if (hidden) MASK else Format.quota(it.quota)}" } ?: total,
+                                style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            stat?.let {
                                 Text(
-                                    "${if (hidden) MASK else Format.quota(st.quota)} · ${st.rpm} RPM · ${Format.number(st.tpm)} TPM",
+                                    "${it.rpm} RPM · ${Format.number(it.tpm)} TPM",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
@@ -186,7 +189,7 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             modifier = Modifier.padding(padding),
             listState = listState,
             emptyText = "该条件下没有日志",
-            header = errors?.let { digest -> { item(key = "errors") { ErrorDigestCard(digest, filter, hidden, onFilter = vm::edit) } } },
+            header = errors?.let { digest -> { item(key = "errors") { ErrorDigestStrip(digest, filter, hidden, onFilter = vm::edit) } } },
         ) {
             items(state.items, key = { it.id }) { log ->
                 LogCard(log, hidden, onFilter = vm::edit)
@@ -195,11 +198,17 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
         }
     }
 
-    val fieldPicker: @Composable (LogField, String, (String) -> Unit, () -> Unit) -> Unit = { field, current, onPick, onDismiss ->
-        LogFieldPicker(field, current, state.items, pickerData, pickerLoading, onLoad = vm::loadPickerData, onPick = onPick, onDismiss = onDismiss)
+    val fieldPicker: @Composable (LogField, LogFilter, (String) -> Unit, () -> Unit) -> Unit = { field, conditions, onPick, onDismiss ->
+        if (field == LogField.MODEL) {
+            val choices by vm.modelChoices.collectAsStateWithLifecycle()
+            LaunchedEffect(conditions) { vm.loadModelChoices(conditions) }
+            LogModelPicker(conditions.modelName, choices, onPick, onDismiss)
+        } else {
+            LogFieldPicker(field, conditions[field], state.items, pickerData, pickerLoading, onLoad = vm::loadPickerData, onPick = onPick, onDismiss = onDismiss)
+        }
     }
     picking?.let { field ->
-        fieldPicker(field, filter[field], { v -> picking = null; vm.edit { it.with(field, v) } }, { picking = null })
+        fieldPicker(field, filter, { v -> picking = null; vm.edit { it.with(field, v) } }, { picking = null })
     }
     if (showSheet) {
         LogFilterSheet(
@@ -212,6 +221,25 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             fieldPicker = fieldPicker,
         )
     }
+}
+
+/** Offers only models that can lead somewhere: those in the matching logs, or those the site serves. */
+@Composable
+private fun LogModelPicker(current: String, choices: ModelChoices?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val options = remember(choices, current) {
+        choices?.let { (listOf(current).filter { c -> c.isNotBlank() && c !in it.models } + it.models).map { m -> PickerOption(m, m) } }.orEmpty()
+    }
+    PickerSheet(
+        title = "按模型筛选",
+        options = options,
+        selected = current,
+        onPick = onPick,
+        onDismiss = onDismiss,
+        onClear = if (current.isNotBlank()) ({ onPick("") }) else null,
+        onCustom = onPick,
+        loading = choices == null,
+        note = choices?.note.orEmpty(),
+    )
 }
 
 /** Offers values seen in the rows on screen first, then everything known to the server. Picking "" clears the field. */
@@ -239,7 +267,7 @@ private fun LogFieldPicker(
         }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
         val known = when (field) {
             LogField.USER -> data.users
-            LogField.MODEL -> data.models
+            LogField.MODEL -> emptyList()
             LogField.CHANNEL -> data.channels.map { it.first.toString() }
             LogField.TOKEN -> emptyList()
             LogField.GROUP -> data.groups
@@ -271,7 +299,7 @@ private fun LogFilterSheet(
     onReset: () -> Unit,
     onApply: () -> Unit,
     onDismiss: () -> Unit,
-    fieldPicker: @Composable (LogField, String, (String) -> Unit, () -> Unit) -> Unit,
+    fieldPicker: @Composable (LogField, LogFilter, (String) -> Unit, () -> Unit) -> Unit,
 ) {
     val zone = ZoneId.systemDefault()
     var startDate by remember { mutableStateOf(if (draft.customStart > 0) Instant.ofEpochSecond(draft.customStart).atZone(zone).toLocalDate() else LocalDate.now()) }
@@ -324,7 +352,7 @@ private fun LogFilterSheet(
     }
 
     picking?.let { field ->
-        fieldPicker(field, draft[field], { v -> picking = null; onEdit { it.with(field, v) } }, { picking = null })
+        fieldPicker(field, draft, { v -> picking = null; onEdit { it.with(field, v) } }, { picking = null })
     }
     editingStart?.let { isStart ->
         val initial = if (isStart) startTime else endTime
@@ -636,11 +664,11 @@ private fun Metric(label: String, value: String, modifier: Modifier = Modifier, 
 @Composable
 private fun OnlyThisRow(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
     val values = listOf(
-        LogField.USER to log.username,
-        LogField.MODEL to log.model_name,
-        LogField.CHANNEL to (if (log.channel > 0) log.channel.toString() else ""),
-        LogField.TOKEN to log.token_name,
         LogField.GROUP to log.group,
+        LogField.USER to log.username,
+        LogField.CHANNEL to (if (log.channel > 0) log.channel.toString() else ""),
+        LogField.MODEL to log.model_name,
+        LogField.TOKEN to log.token_name,
     ).filter { (field, value) -> value.isNotBlank() && (field == LogField.USER || LogType.auditCategory(log.type) == null) }
     if (values.isEmpty()) return
     DenseChips {
@@ -738,27 +766,41 @@ private fun parseOther(other: String): List<Pair<String, String>> = try {
     if (other.isBlank()) emptyList() else listOf("raw" to other)
 }
 
-/** Errors of the selected range at a glance: how many, and which channels and models they pile up on. */
+/**
+ * Errors of the selected range in one scrollable line: how many, then the channels (with an icon) and the models
+ * they pile up on. It takes the full width of the list so chips scroll off at the screen edge.
+ */
 @Composable
-private fun ErrorDigestCard(digest: ErrorDigest, filter: LogFilter, hidden: Boolean, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
+private fun ErrorDigestStrip(digest: ErrorDigest, filter: LogFilter, hidden: Boolean, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
     val bad = legible(StatusColors.bad)
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(
-                "${filter.rangeLabel()}有 ${digest.total} 条错误" + if (digest.total > digest.sample) "，下面按最新 ${digest.sample} 条统计" else "",
-                style = MaterialTheme.typography.bodyMedium, color = bad, fontWeight = FontWeight.Medium,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (filter.type != LogType.ERROR) AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR) } }, label = { Text("只看错误") })
-                if (filter.channel.isBlank()) digest.channels.forEach { (id, name, count) ->
-                    AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, channel = id.toString()) } }, label = { Text(if (hidden) "渠道 #$id ×$count" else "渠道 $name ×$count") })
-                }
-                if (filter.modelName.isBlank()) digest.models.forEach { (model, count) ->
-                    AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, modelName = model) } }, label = { Text("$model ×$count") })
-                }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    DenseChips {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 4.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (filter.type == LogType.ERROR) {
+                Text("错误 ${digest.total}", style = MaterialTheme.typography.labelLarge, color = bad)
+            } else {
+                AssistChip(
+                    onClick = { onFilter { it.copy(type = LogType.ERROR) } }, label = { Text("错误 ${digest.total}") },
+                    colors = AssistChipDefaults.assistChipColors(labelColor = bad), border = BorderStroke(1.dp, bad.copy(alpha = 0.5f)),
+                )
+            }
+            val channels = if (filter.channel.isBlank()) digest.channels else emptyList()
+            val models = if (filter.modelName.isBlank()) digest.models else emptyList()
+            if (digest.total > digest.sample && channels.size + models.size > 0) {
+                Text("最新 ${digest.sample} 条中", style = MaterialTheme.typography.labelSmall, color = muted)
+            }
+            channels.forEach { (id, name, count) ->
+                AssistChip(
+                    onClick = { onFilter { it.copy(type = LogType.ERROR, channel = id.toString()) } },
+                    label = { Text("${if (hidden) "#$id" else name} ×$count") },
+                    leadingIcon = { Icon(Icons.Default.Dns, contentDescription = "渠道", tint = FieldColors.channel, modifier = Modifier.size(14.dp)) },
+                )
+            }
+            models.forEach { (model, count) ->
+                AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, modelName = model) } }, label = { Text("$model ×$count") })
             }
         }
     }

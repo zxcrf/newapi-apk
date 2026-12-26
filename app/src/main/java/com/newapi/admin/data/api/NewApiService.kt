@@ -15,6 +15,7 @@ import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelHealthStatus
 import com.newapi.admin.data.model.CreatedAccessToken
+import com.newapi.admin.data.model.FlowUsage
 import com.newapi.admin.data.model.GroupDetail
 import com.newapi.admin.data.model.GroupMonitorStatus
 import com.newapi.admin.data.model.LogEntry
@@ -359,7 +360,7 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
         }
     }
 
-    /** Names of every model any channel currently serves (used for model pickers). */
+    /** Every model new-api knows of, whether or not this site serves it (used when setting up channels). */
     suspend fun knownModelNames(): ApiResult<List<String>> = client.request("GET", "/api/channel/models").map { d ->
         val arr = d as? JsonArray ?: return@map emptyList()
         arr.mapNotNull { e ->
@@ -370,6 +371,10 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
             }
         }.distinct().sorted()
     }
+
+    /** Models the enabled channels serve right now. */
+    suspend fun enabledModelNames(): ApiResult<List<String>> =
+        client.get("/api/channel/models_enabled", ListSerializer(String.serializer())).map { it.filter(String::isNotBlank).distinct().sorted() }
 
     suspend fun groups(): ApiResult<List<String>> = client.get("/api/group/", ListSerializer(String.serializer()))
 
@@ -506,6 +511,9 @@ class NewApiService(val client: ApiClient, private val store: SessionStore) {
             "/api/data/", ListSerializer(QuotaDataItem.serializer()),
             mapOf("start_timestamp" to start, "end_timestamp" to end, "username" to username, "default_time" to defaultTime),
         )
+
+    suspend fun flowUsage(start: Long, end: Long, username: String): ApiResult<List<FlowUsage>> =
+        client.get("/api/data/flow", ListSerializer(FlowUsage.serializer()), mapOf("start_timestamp" to start, "end_timestamp" to end, "username" to username))
 
     // ------------------------------------------------------------------ users
 
