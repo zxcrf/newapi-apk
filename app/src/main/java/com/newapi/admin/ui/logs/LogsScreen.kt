@@ -3,10 +3,12 @@
 package com.newapi.admin.ui.logs
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +24,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FilterListOff
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -30,14 +31,13 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +50,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -121,6 +125,10 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
     val errors by vm.errors.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     ScrollToTopOnChange(listState, filter.toString())
+    // The error line loads after the rows and would be inserted out of sight above the first one.
+    LaunchedEffect(errors != null) {
+        if (errors != null && listState.firstVisibleItemIndex <= 1 && listState.firstVisibleItemScrollOffset == 0) listState.scrollToItem(0)
+    }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -185,13 +193,15 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
             onRefresh = { vm.refresh(silent = true) },
             onLoadMore = vm::loadMore,
             modifier = Modifier.padding(padding),
+            // Rows run from edge to edge and bring their own margins.
+            contentPadding = PaddingValues(bottom = 96.dp),
             listState = listState,
             emptyText = "该条件下没有日志",
             header = errors?.let { digest -> { item(key = "errors") { ErrorDigestStrip(digest, filter, hidden, onFilter = vm::edit) } } },
         ) {
             items(state.items, key = { it.id }) { log ->
-                LogCard(log, hidden, onFilter = vm::edit)
-                Spacer(Modifier.height(4.dp))
+                LogRow(log, hidden, onFilter = vm::edit)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
     }
@@ -404,148 +414,137 @@ private fun LogField.shown(value: String, hidden: Boolean): String =
 private val hhmm: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val ymd: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
+/**
+ * One log in two lines, so that as many as possible fit on the screen: status, model, first-token time, cost and time,
+ * then group, channel and tokens. Everything else is a tap away. Colour is kept for what needs judging and the price.
+ */
 @Composable
-fun LogCard(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
+fun LogRow(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
     val log = remember(entry, hidden) { if (hidden) entry.masked() else entry }
     var expanded by remember(log.id) { mutableStateOf(false) }
     val isUsage = log.type == LogType.CONSUME || log.type == LogType.ERROR
     val isError = log.type == LogType.ERROR
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val extra = remember(log) { LogExtra.from(log) }
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (isError) BorderStroke(1.dp, StatusColors.bad.copy(alpha = 0.35f)) else null,
+    Column(
+        Modifier.fillMaxWidth().clickable { expanded = !expanded }
+            .background(if (isError) StatusColors.bad.copy(alpha = 0.07f) else Color.Transparent)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-            // Colour is kept for what needs judging (status, first-token time) and the price. What a row is about
-            // stands out by weight; who asked and how long it took stay in the background.
-            // ── header: status · model · cost · time ─
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                when (log.type) {
-                    LogType.CONSUME ->
-                        if (extra.streamFailed) WarnChip(extra.streamFailure(), Modifier.padding(end = 6.dp))
-                        else Icon(Icons.Default.CheckCircle, contentDescription = "成功", tint = legible(StatusColors.ok), modifier = Modifier.padding(end = 6.dp).size(14.dp))
-                    LogType.ERROR -> BadChip("错误", Modifier.padding(end = 6.dp))
-                    LogType.TOPUP, LogType.REFUND -> OkChip(LogType.label(log.type), Modifier.padding(end = 6.dp))
-                    LogType.MANAGE -> WarnChip("管理", Modifier.padding(end = 6.dp))
-                    else -> StatusChip(LogType.label(log.type), modifier = Modifier.padding(end = 6.dp))
-                }
-                // Rows without a model (top-ups, audit events) are all about their text, so it gets the title and a second line.
-                val hasModel = log.model_name.isNotBlank()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val chip = Modifier.padding(end = 6.dp)
+            when (log.type) {
+                LogType.CONSUME ->
+                    if (extra.streamFailed) WarnChip(extra.streamFailure(), chip)
+                    else Icon(Icons.Default.CheckCircle, contentDescription = "成功", tint = legible(StatusColors.ok), modifier = chip.size(14.dp))
+                LogType.ERROR -> BadChip("错误", chip)
+                LogType.TOPUP, LogType.REFUND -> OkChip(LogType.label(log.type), chip)
+                LogType.MANAGE -> WarnChip("管理", chip)
+                else -> StatusChip(LogType.label(log.type), modifier = chip)
+            }
+            if (log.model_name.isNotBlank()) {
                 Text(
-                    log.model_name.ifBlank { log.content.ifBlank { "—" } },
-                    style = if (hasModel) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (hasModel) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.weight(1f),
-                    maxLines = if (hasModel) 1 else 2,
-                    overflow = TextOverflow.Ellipsis,
+                    log.model_name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                if (isUsage) {
-                    if (!log.is_stream) StatusChip("非流", modifier = Modifier.padding(start = 6.dp))
+            } else {
+                // Top-ups and audit events are all about whom they concern and what their text says.
+                Text(
+                    buildAnnotatedString {
+                        if (log.username.isNotBlank()) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(log.username); append("  ") }
+                        append(log.content.ifBlank { "—" })
+                    },
+                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+            }
+            if (isUsage) {
+                val small = MaterialTheme.typography.labelMedium
+                if (!log.is_stream) Text("非流", style = small, color = muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
+                else if (extra.frtSeconds > 0) Text(fmtSeconds(extra.frtSeconds), style = small, color = frtColor(extra.frtSeconds), maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp).semantics { contentDescription = "首字 ${fmtSeconds(extra.frtSeconds)}" })
+                Text(
+                    Format.quota(log.quota), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
+                    color = if (log.quota > 0) MaterialTheme.colorScheme.primary else muted, modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Text(Format.logTime(log.created_at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal, color = muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp))
+        }
+
+        val place = listOf(log.group, if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}".trim() else "").filter { it.isNotBlank() }.joinToString(" · ")
+        // Narrow screens and large fonts give the tokens a line of their own rather than cutting off the channel.
+        val config = LocalConfiguration.current
+        val roomy = config.screenWidthDp / config.fontScale >= 340
+        if (place.isNotBlank() || isUsage) {
+            Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(place, style = MaterialTheme.typography.labelMedium, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (isUsage && roomy) TokenSummary(log, extra, Modifier.padding(start = 8.dp))
+            }
+        }
+        if (isUsage && !roomy) TokenSummary(log, extra)
+        if (!isUsage && log.content.isNotBlank() && log.model_name.isNotBlank() && !expanded) {
+            Text(log.content, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+
+        // ── expanded details ───────────────────────────────────────────────────────
+        if (expanded) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider()
+            OnlyThisRow(entry, onFilter)
+            if (log.content.isNotBlank()) {
+                Surface(
+                    color = if (isError) StatusColors.badContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
-                        Format.quota(log.quota), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
-                        color = if (log.quota > 0) MaterialTheme.colorScheme.primary else muted, modifier = Modifier.padding(start = 8.dp),
+                        log.content,
+                        modifier = Modifier.padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) StatusColors.bad else MaterialTheme.colorScheme.onSurface,
+                        fontFamily = if (isError) FontFamily.Monospace else FontFamily.Default,
                     )
                 }
-                Text(Format.logTime(log.created_at), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp))
+                Spacer(Modifier.height(8.dp))
             }
-
-            // ── where: a fixed two-column grid, so the same field is always in the same place ─
-            if (log.channel > 0 || log.group.isNotBlank()) {
-                Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FieldText(Icons.Default.Group, "分组", log.group, Modifier.weight(1f))
-                    FieldText(Icons.Default.Dns, "渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}".trim() else "", Modifier.weight(1f))
-                }
+            DetailSection("请求") {
+                DetailLine("时间", Format.time(log.created_at))
+                DetailLine("模型", log.model_name)
+                DetailLine("用户", if (log.user_id > 0) "${log.username}  (ID ${log.user_id})" else log.username)
+                DetailLine("令牌", if (log.token_id > 0) "${log.token_name}  (ID ${log.token_id})" else log.token_name)
+                DetailLine("渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}" else "")
+                DetailLine("分组", log.group)
+                DetailLine("来源 IP", log.ip, mono = true)
+                DetailLine("请求 ID", log.request_id, mono = true)
+                DetailLine("上游请求 ID", log.upstream_request_id, mono = true)
+                DetailLine("日志 ID", log.id.toString(), mono = true)
             }
-
-            // ── tokens: weighted columns keep the row from ever wrapping ──
             if (isUsage) {
-                Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Metric("入", compactTokens(extra.totalInput), Modifier.weight(1f))
-                    Metric("出", compactTokens(log.completion_tokens), Modifier.weight(1f))
-                    val wrote = extra.cacheWrite > 0
-                    Metric("缓存", extra.cacheHit?.let { "${compactTokens(extra.cacheRead)} ${it.toInt()}%" } ?: "—", Modifier.weight(if (wrote) 1.7f else 2.7f))
-                    if (wrote) Metric("写", compactTokens(extra.cacheWrite), Modifier.weight(1f))
+                DetailSection("计费与性能") {
+                    DetailLine("额度", Format.quota(log.quota) + "  (${log.quota} 原始额度)", MaterialTheme.colorScheme.primary)
+                    DetailLine("计费方式", extra.billingSummary())
+                    if (extra.modelPrice > 0) DetailLine("按次价格", Format.usd(extra.modelPrice, 4))
+                    else {
+                        DetailLine("模型倍率", if (extra.modelRatio > 0) "${trim(extra.modelRatio)}（输入 ${extra.pricePerM(extra.modelRatio)}/M）" else "")
+                        DetailLine("补全倍率", if (extra.completionRatio > 0) "${trim(extra.completionRatio)}（输出 ${extra.pricePerM(extra.modelRatio * extra.completionRatio)}/M）" else "")
+                        DetailLine("分组倍率", if (extra.groupRatio > 0) trim(extra.groupRatio) + extra.ratioSourceSuffix() else "")
+                        DetailLine("缓存倍率", if (extra.cacheRatio > 0) trim(extra.cacheRatio) else "")
+                    }
+                    DetailLine("输入 tokens", groupDigits(extra.totalInput) + if (extra.cacheRead + extra.cacheWrite > 0) "（未命中缓存 ${groupDigits(extra.uncachedInput)}）" else "")
+                    DetailLine("输出 tokens", groupDigits(log.completion_tokens))
+                    DetailLine("缓存读取", if (extra.cacheRead > 0) groupDigits(extra.cacheRead) else "")
+                    DetailLine("缓存创建", if (extra.cacheWrite > 0) groupDigits(extra.cacheWrite) + (if (extra.cacheWrite5m > 0 || extra.cacheWrite1h > 0) "（5m ${groupDigits(extra.cacheWrite5m)} · 1h ${groupDigits(extra.cacheWrite1h)}）" else "") else "")
+                    DetailLine("首字延迟", if (extra.frtSeconds > 0) String.format(java.util.Locale.US, "%.2f s", extra.frtSeconds) else "", frtColor(extra.frtSeconds))
+                    DetailLine("总耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "")
+                    DetailLine("缓存命中率", extra.cacheHit?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "")
+                    DetailLine("生成速度", extra.tokensPerSecond(log)?.let { String.format(java.util.Locale.US, "%.1f tokens/s", it) } ?: "")
+                    DetailLine("上游模型", if (extra.isMapped) extra.upstreamModel else "")
+                    DetailLine("流结束", extra.streamEnd)
                 }
             }
-
-            // ── background: who, and how fast ──
-            if (log.username.isNotBlank() || isUsage) {
-                Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(log.username, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (isUsage) {
-                        if (log.is_stream && extra.frtSeconds > 0) QuietMetric("首字", fmtSeconds(extra.frtSeconds), frtColor(extra.frtSeconds))
-                        if (log.use_time > 0) QuietMetric("耗时", "${log.use_time}s", muted)
-                    }
-                }
-            }
-            if (!isUsage && log.content.isNotBlank() && log.model_name.isNotBlank() && !expanded) {
-                Text(log.content, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
-            }
-
-            // ── expanded details ───────────────────────────────────────────────────────
-            if (expanded) {
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider()
-                OnlyThisRow(entry, onFilter)
-                if (log.content.isNotBlank()) {
-                    Surface(
-                        color = if (isError) StatusColors.badContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            log.content,
-                            modifier = Modifier.padding(10.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isError) StatusColors.bad else MaterialTheme.colorScheme.onSurface,
-                            fontFamily = if (isError) FontFamily.Monospace else FontFamily.Default,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-                DetailSection("请求") {
-                    DetailLine("时间", Format.time(log.created_at))
-                    DetailLine("模型", log.model_name)
-                    DetailLine("用户", if (log.user_id > 0) "${log.username}  (ID ${log.user_id})" else log.username)
-                    DetailLine("令牌", if (log.token_id > 0) "${log.token_name}  (ID ${log.token_id})" else log.token_name)
-                    DetailLine("渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}" else "")
-                    DetailLine("分组", log.group)
-                    DetailLine("来源 IP", log.ip, mono = true)
-                    DetailLine("请求 ID", log.request_id, mono = true)
-                    DetailLine("上游请求 ID", log.upstream_request_id, mono = true)
-                    DetailLine("日志 ID", log.id.toString(), mono = true)
-                }
-                if (isUsage) {
-                    DetailSection("计费与性能") {
-                        DetailLine("额度", Format.quota(log.quota) + "  (${log.quota} 原始额度)", MaterialTheme.colorScheme.primary)
-                        DetailLine("计费方式", extra.billingSummary())
-                        if (extra.modelPrice > 0) DetailLine("按次价格", Format.usd(extra.modelPrice, 4))
-                        else {
-                            DetailLine("模型倍率", if (extra.modelRatio > 0) "${trim(extra.modelRatio)}（输入 ${extra.pricePerM(extra.modelRatio)}/M）" else "")
-                            DetailLine("补全倍率", if (extra.completionRatio > 0) "${trim(extra.completionRatio)}（输出 ${extra.pricePerM(extra.modelRatio * extra.completionRatio)}/M）" else "")
-                            DetailLine("分组倍率", if (extra.groupRatio > 0) trim(extra.groupRatio) + extra.ratioSourceSuffix() else "")
-                            DetailLine("缓存倍率", if (extra.cacheRatio > 0) trim(extra.cacheRatio) else "")
-                        }
-                        DetailLine("输入 tokens", groupDigits(extra.totalInput) + if (extra.cacheRead + extra.cacheWrite > 0) "（未命中缓存 ${groupDigits(extra.uncachedInput)}）" else "")
-                        DetailLine("输出 tokens", groupDigits(log.completion_tokens))
-                        DetailLine("缓存读取", if (extra.cacheRead > 0) groupDigits(extra.cacheRead) else "")
-                        DetailLine("缓存创建", if (extra.cacheWrite > 0) groupDigits(extra.cacheWrite) + (if (extra.cacheWrite5m > 0 || extra.cacheWrite1h > 0) "（5m ${groupDigits(extra.cacheWrite5m)} · 1h ${groupDigits(extra.cacheWrite1h)}）" else "") else "")
-                        DetailLine("首字延迟", if (extra.frtSeconds > 0) String.format(java.util.Locale.US, "%.2f s", extra.frtSeconds) else "", frtColor(extra.frtSeconds))
-                        DetailLine("总耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "")
-                        DetailLine("缓存命中率", extra.cacheHit?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "")
-                        DetailLine("生成速度", extra.tokensPerSecond(log)?.let { String.format(java.util.Locale.US, "%.1f tokens/s", it) } ?: "")
-                        DetailLine("上游模型", if (extra.isMapped) extra.upstreamModel else "")
-                        DetailLine("流结束", extra.streamEnd)
-                    }
-                }
-                // Free-form metadata can name anyone, so it is left out as a whole while names are hidden.
-                val others = if (hidden) emptyList() else parseOther(log.other)
-                if (others.isNotEmpty()) {
-                    DetailSection("附加信息") {
-                        others.forEach { (k, v) -> DetailLine(otherLabel(k), v, mono = k !in prettyKeys) }
-                    }
+            // Free-form metadata can name anyone, so it is left out as a whole while names are hidden.
+            val others = if (hidden) emptyList() else parseOther(log.other)
+            if (others.isNotEmpty()) {
+                DetailSection("附加信息") {
+                    others.forEach { (k, v) -> DetailLine(otherLabel(k), v, mono = k !in prettyKeys) }
                 }
             }
         }
@@ -664,24 +663,19 @@ private fun frtColor(seconds: Double): Color = when (FirstTokenPace.of(seconds))
     FirstTokenPace.BAD -> legible(StatusColors.bad)
 }
 
+/** Input, output and the share of the input that came from the cache, as short as they go; exact figures are in the details. */
 @Composable
-private fun Metric(label: String, value: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
-    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+private fun TokenSummary(log: LogEntry, extra: LogExtra, modifier: Modifier = Modifier) {
+    val label = SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
     Text(
         buildAnnotatedString {
-            withStyle(SpanStyle(color = labelColor)) { append(label); append(' ') }
-            withStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium)) { append(value) }
+            withStyle(label) { append("入") }; append(compactTokens(extra.totalInput))
+            withStyle(label) { append("  出") }; append(compactTokens(log.completion_tokens))
+            extra.cacheHit?.let { withStyle(label) { append("  缓存") }; append("${it.toInt()}%") }
         },
-        modifier = modifier, style = MaterialTheme.typography.labelMedium, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = modifier, style = MaterialTheme.typography.labelMedium, letterSpacing = 0.sp, maxLines = 1, softWrap = false,
     )
 }
-
-/** Like [Metric], but for figures that should not compete with the ones above them. */
-@Composable
-private fun QuietMetric(label: String, value: String, color: Color) = Text(
-    buildAnnotatedString { append(label); append(' '); withStyle(SpanStyle(color = color)) { append(value) } },
-    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false,
-)
 
 /** "Show only this …" shortcuts: narrows the list to a value of the expanded row without typing it. */
 @Composable
@@ -704,28 +698,17 @@ private fun OnlyThisRow(log: LogEntry, onFilter: ((LogFilter) -> LogFilter) -> U
     }
 }
 
-/** 3,705 · 18.8K · 188K · 1.2M — keeps every token figure at most five characters wide. */
+/** 451 · 6.3K · 188K · 1.2M: at most four characters and a unit. */
 private fun compactTokens(n: Long): String = when {
-    n < 10_000 -> String.format(java.util.Locale.US, "%,d", n)
+    n < 1_000 -> n.toString()
     n < 100_000 -> String.format(java.util.Locale.US, "%.1fK", n / 1000.0)
     n < 1_000_000 -> String.format(java.util.Locale.US, "%.0fK", n / 1000.0)
-    else -> String.format(java.util.Locale.US, "%.2fM", n / 1_000_000.0)
+    else -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
 }
 
 /** Whole seconds are rounded up, so a figure never reads "10s" or "30s" while its colour says it is over the limit. */
 private fun fmtSeconds(seconds: Double): String =
     if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${kotlin.math.ceil(seconds).toLong()}s"
-
-/** Icon + value on one line; renders an empty cell for a blank value so the grid keeps its columns. */
-@Composable
-private fun FieldText(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (value.isNotBlank()) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
-            Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
-        }
-    }
-}
 
 @Composable
 private fun DetailSection(title: String, content: @Composable () -> Unit) {
@@ -782,22 +765,24 @@ private fun parseOther(other: String): List<Pair<String, String>> = try {
 
 /**
  * Errors of the selected range in one scrollable line: how many, then the channels (with an icon) and the models
- * they pile up on. It takes the full width of the list so chips scroll off at the screen edge.
+ * they pile up on.
  */
 @Composable
 private fun ErrorDigestStrip(digest: ErrorDigest, filter: LogFilter, hidden: Boolean, onFilter: ((LogFilter) -> LogFilter) -> Unit) {
     val bad = legible(StatusColors.bad)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    DenseChips {
+    // Secondary to the filters above, so its chips are lower too.
+    val chip = Modifier.height(26.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 28.dp) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 4.dp).horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             if (filter.type == LogType.ERROR) {
                 Text("错误 ${digest.total}", style = MaterialTheme.typography.labelLarge, color = bad)
             } else {
                 AssistChip(
-                    onClick = { onFilter { it.copy(type = LogType.ERROR) } }, label = { Text("错误 ${digest.total}") },
+                    onClick = { onFilter { it.copy(type = LogType.ERROR) } }, label = { Text("错误 ${digest.total}", style = MaterialTheme.typography.labelMedium) }, modifier = chip,
                     colors = AssistChipDefaults.assistChipColors(labelColor = bad), border = BorderStroke(1.dp, bad.copy(alpha = 0.5f)),
                 )
             }
@@ -809,12 +794,12 @@ private fun ErrorDigestStrip(digest: ErrorDigest, filter: LogFilter, hidden: Boo
             channels.forEach { (id, name, count) ->
                 AssistChip(
                     onClick = { onFilter { it.copy(type = LogType.ERROR, channel = id.toString()) } },
-                    label = { Text("${if (hidden) "#$id" else name} ×$count") },
+                    label = { Text("${if (hidden) "#$id" else name} ×$count", style = MaterialTheme.typography.labelMedium) }, modifier = chip,
                     leadingIcon = { Icon(Icons.Default.Dns, contentDescription = "渠道", tint = muted, modifier = Modifier.size(14.dp)) },
                 )
             }
             models.forEach { (model, count) ->
-                AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, modelName = model) } }, label = { Text("$model ×$count") })
+                AssistChip(onClick = { onFilter { it.copy(type = LogType.ERROR, modelName = model) } }, label = { Text("$model ×$count", style = MaterialTheme.typography.labelMedium) }, modifier = chip)
             }
         }
     }
