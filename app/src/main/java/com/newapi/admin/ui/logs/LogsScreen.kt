@@ -18,12 +18,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FilterListOff
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -60,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -413,16 +411,21 @@ fun LogCard(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilte
     val isUsage = log.type == LogType.CONSUME || log.type == LogType.ERROR
     val isError = log.type == LogType.ERROR
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val extra = remember(log) { LogExtra.from(log) }
     Card(
         modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = if (isError) BorderStroke(1.dp, StatusColors.bad.copy(alpha = 0.35f)) else null,
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-            // ── header: model · cost · time. Plain consumption is the norm and goes without a type chip. ─
+            // Colour is kept for what needs judging (status, first-token time) and the price. What a row is about
+            // stands out by weight; who asked and how long it took stay in the background.
+            // ── header: status · model · cost · time ─
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (log.type) {
-                    LogType.CONSUME -> {}
+                    LogType.CONSUME ->
+                        if (extra.streamFailed) WarnChip(extra.streamFailure(), Modifier.padding(end = 6.dp))
+                        else Icon(Icons.Default.CheckCircle, contentDescription = "成功", tint = legible(StatusColors.ok), modifier = Modifier.padding(end = 6.dp).size(14.dp))
                     LogType.ERROR -> BadChip("错误", Modifier.padding(end = 6.dp))
                     LogType.TOPUP, LogType.REFUND -> OkChip(LogType.label(log.type), Modifier.padding(end = 6.dp))
                     LogType.MANAGE -> WarnChip("管理", Modifier.padding(end = 6.dp))
@@ -448,36 +451,36 @@ fun LogCard(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilte
                 Text(Format.logTime(log.created_at), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp))
             }
 
-            // ── who / where: a fixed two-column grid, so the same field is always in the same place ─
-            if (log.username.isNotBlank() || log.token_name.isNotBlank()) {
-                Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FieldText(Icons.Default.Person, "用户", log.username, FieldColors.user, Modifier.weight(1f))
-                    FieldText(Icons.Default.Key, "令牌", log.token_name, FieldColors.token, Modifier.weight(1f))
-                }
-            }
+            // ── where: a fixed two-column grid, so the same field is always in the same place ─
             if (log.channel > 0 || log.group.isNotBlank()) {
-                Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FieldText(Icons.Default.Dns, "渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}".trim() else "", FieldColors.channel, Modifier.weight(1f))
-                    FieldText(Icons.Default.Group, "分组", log.group, FieldColors.group, Modifier.weight(1f))
+                Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FieldText(Icons.Default.Group, "分组", log.group, Modifier.weight(1f))
+                    FieldText(Icons.Default.Dns, "渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}".trim() else "", Modifier.weight(1f))
                 }
             }
 
-            // ── numbers: labels sit inline; weighted columns keep the row from ever wrapping ──
+            // ── tokens: weighted columns keep the row from ever wrapping ──
             if (isUsage) {
-                val extra = remember(log.id) { LogExtra.from(log) }
-                val ratio = if (log.prompt_tokens > 0) extra.cacheRead * 100.0 / log.prompt_tokens else 0.0
-                val hasCache = extra.cacheRead > 0
-                // Narrow screens and large fonts get one-character labels, so the figures themselves are never cut off.
-                val config = LocalConfiguration.current
-                val short = config.screenWidthDp / config.fontScale < 360
-                Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Metric("入", compactTokens(log.prompt_tokens), Modifier.weight(0.94f))
+                Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Metric("入", compactTokens(extra.totalInput), Modifier.weight(1f))
                     Metric("出", compactTokens(log.completion_tokens), Modifier.weight(1f))
-                    Metric("缓存", if (hasCache) compactTokens(extra.cacheRead) + String.format(java.util.Locale.US, " %.0f%%", ratio) else "—", Modifier.weight(1.8f), color = if (hasCache) legible(StatusColors.ok) else muted)
-                    Metric(if (short) "首" else "首字", if (log.is_stream && extra.frtSeconds > 0) fmtSeconds(extra.frtSeconds) else "—", Modifier.weight(if (short) 0.84f else 1.08f), color = if (log.is_stream) frtColor(extra.frtSeconds) else muted)
-                    Metric(if (short) "耗" else "耗时", if (log.use_time > 0) "${log.use_time}s" else "—", Modifier.weight(if (short) 0.88f else 1.1f), color = durationColor(log.use_time))
+                    val wrote = extra.cacheWrite > 0
+                    Metric("缓存", extra.cacheHit?.let { "${compactTokens(extra.cacheRead)} ${it.toInt()}%" } ?: "—", Modifier.weight(if (wrote) 1.7f else 2.7f))
+                    if (wrote) Metric("写", compactTokens(extra.cacheWrite), Modifier.weight(1f))
                 }
-            } else if (log.content.isNotBlank() && log.model_name.isNotBlank() && !expanded) {
+            }
+
+            // ── background: who, and how fast ──
+            if (log.username.isNotBlank() || isUsage) {
+                Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(log.username, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (isUsage) {
+                        if (log.is_stream && extra.frtSeconds > 0) QuietMetric("首字", fmtSeconds(extra.frtSeconds), frtColor(extra.frtSeconds))
+                        if (log.use_time > 0) QuietMetric("耗时", "${log.use_time}s", muted)
+                    }
+                }
+            }
+            if (!isUsage && log.content.isNotBlank() && log.model_name.isNotBlank() && !expanded) {
                 Text(log.content, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
 
@@ -504,18 +507,17 @@ fun LogCard(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilte
                 }
                 DetailSection("请求") {
                     DetailLine("时间", Format.time(log.created_at))
-                    DetailLine("模型", log.model_name, FieldColors.model)
-                    DetailLine("用户", if (log.user_id > 0) "${log.username}  (ID ${log.user_id})" else log.username, FieldColors.user)
-                    DetailLine("令牌", if (log.token_id > 0) "${log.token_name}  (ID ${log.token_id})" else log.token_name, FieldColors.token)
-                    DetailLine("渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}" else "", FieldColors.channel)
-                    DetailLine("分组", log.group, FieldColors.group)
+                    DetailLine("模型", log.model_name)
+                    DetailLine("用户", if (log.user_id > 0) "${log.username}  (ID ${log.user_id})" else log.username)
+                    DetailLine("令牌", if (log.token_id > 0) "${log.token_name}  (ID ${log.token_id})" else log.token_name)
+                    DetailLine("渠道", if (log.channel > 0) "#${log.channel} ${log.channel_name.orEmpty()}" else "")
+                    DetailLine("分组", log.group)
                     DetailLine("来源 IP", log.ip, mono = true)
                     DetailLine("请求 ID", log.request_id, mono = true)
                     DetailLine("上游请求 ID", log.upstream_request_id, mono = true)
                     DetailLine("日志 ID", log.id.toString(), mono = true)
                 }
                 if (isUsage) {
-                    val extra = remember(log.id) { LogExtra.from(log) }
                     DetailSection("计费与性能") {
                         DetailLine("额度", Format.quota(log.quota) + "  (${log.quota} 原始额度)", MaterialTheme.colorScheme.primary)
                         DetailLine("计费方式", extra.billingSummary())
@@ -526,23 +528,23 @@ fun LogCard(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilte
                             DetailLine("分组倍率", if (extra.groupRatio > 0) trim(extra.groupRatio) + extra.ratioSourceSuffix() else "")
                             DetailLine("缓存倍率", if (extra.cacheRatio > 0) trim(extra.cacheRatio) else "")
                         }
-                        DetailLine("输入 tokens", groupDigits(log.prompt_tokens))
+                        DetailLine("输入 tokens", groupDigits(extra.totalInput) + if (extra.cacheRead + extra.cacheWrite > 0) "（未命中缓存 ${groupDigits(extra.uncachedInput)}）" else "")
                         DetailLine("输出 tokens", groupDigits(log.completion_tokens))
-                        DetailLine("缓存读取", if (extra.cacheRead > 0) groupDigits(extra.cacheRead) else "", StatusColors.ok)
-                        DetailLine("缓存创建", if (extra.cacheWrite > 0) groupDigits(extra.cacheWrite) + (if (extra.cacheWrite5m > 0 || extra.cacheWrite1h > 0) "（5m ${groupDigits(extra.cacheWrite5m)} · 1h ${groupDigits(extra.cacheWrite1h)}）" else "") else "", StatusColors.ok)
+                        DetailLine("缓存读取", if (extra.cacheRead > 0) groupDigits(extra.cacheRead) else "")
+                        DetailLine("缓存创建", if (extra.cacheWrite > 0) groupDigits(extra.cacheWrite) + (if (extra.cacheWrite5m > 0 || extra.cacheWrite1h > 0) "（5m ${groupDigits(extra.cacheWrite5m)} · 1h ${groupDigits(extra.cacheWrite1h)}）" else "") else "")
                         DetailLine("首字延迟", if (extra.frtSeconds > 0) String.format(java.util.Locale.US, "%.2f s", extra.frtSeconds) else "", frtColor(extra.frtSeconds))
-                        DetailLine("总耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "", durationColor(log.use_time))
-                        DetailLine("缓存命中率", if (log.prompt_tokens > 0) String.format(java.util.Locale.US, "%.1f%%", extra.cacheRead * 100.0 / log.prompt_tokens) else "", StatusColors.ok)
+                        DetailLine("总耗时", if (log.use_time > 0) "${log.use_time} s" + (if (log.is_stream) "（流式）" else "") else "")
+                        DetailLine("缓存命中率", extra.cacheHit?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "")
                         DetailLine("生成速度", extra.tokensPerSecond(log)?.let { String.format(java.util.Locale.US, "%.1f tokens/s", it) } ?: "")
-                        DetailLine("上游模型", if (extra.isMapped) extra.upstreamModel else "", FieldColors.model)
+                        DetailLine("上游模型", if (extra.isMapped) extra.upstreamModel else "")
                         DetailLine("流结束", extra.streamEnd)
                     }
                 }
                 // Free-form metadata can name anyone, so it is left out as a whole while names are hidden.
-                val extra = if (hidden) emptyList() else parseOther(log.other)
-                if (extra.isNotEmpty()) {
+                val others = if (hidden) emptyList() else parseOther(log.other)
+                if (others.isNotEmpty()) {
                     DetailSection("附加信息") {
-                        extra.forEach { (k, v) -> DetailLine(otherLabel(k), v, mono = k !in prettyKeys) }
+                        others.forEach { (k, v) -> DetailLine(otherLabel(k), v, mono = k !in prettyKeys) }
                     }
                 }
             }
@@ -551,8 +553,11 @@ fun LogCard(entry: LogEntry, hidden: Boolean, onFilter: ((LogFilter) -> LogFilte
 }
 
 /** Values pulled from the log's `other` JSON that drive the timing / token / billing panels. */
-private class LogExtra(
+internal class LogExtra(
     val frtMs: Double,
+    val promptTokens: Long,
+    /** Anthropic counts cached tokens apart from the prompt; everyone else includes them. */
+    private val claude: Boolean,
     val cacheRead: Long,
     val cacheWrite5m: Long,
     val cacheWrite1h: Long,
@@ -568,6 +573,8 @@ private class LogExtra(
     val upstreamModel: String,
     val isMapped: Boolean,
     val streamEnd: String,
+    val streamFailed: Boolean,
+    private val streamEndReason: String,
 ) {
     val frtSeconds: Double get() = if (frtMs > 0) frtMs / 1000.0 else 0.0
 
@@ -577,6 +584,19 @@ private class LogExtra(
         else -> ""
     }
     val cacheWrite: Long get() = if (cacheWrite5m > 0 || cacheWrite1h > 0) cacheWrite5m + cacheWrite1h else cacheWriteRaw
+
+    // A prompt smaller than its cached part can only be one that leaves the cache out.
+    private val cacheApart: Boolean get() = claude || cacheRead + cacheWrite > promptTokens
+    val totalInput: Long get() = if (cacheApart) promptTokens + cacheRead + cacheWrite else promptTokens
+    val uncachedInput: Long get() = totalInput - cacheRead - cacheWrite
+    /** Share of the input that came from the cache, in percent; null when nothing did. */
+    val cacheHit: Double? get() = if (cacheRead > 0) cacheRead * 100.0 / totalInput else null
+
+    fun streamFailure(): String = when (streamEndReason) {
+        "client_gone" -> "客户端断开"
+        "timeout" -> "超时"
+        else -> "流异常"
+    }
 
     fun tokensPerSecond(log: LogEntry): Double? =
         if (log.use_time > 0 && log.completion_tokens > 0) log.completion_tokens.toDouble() / log.use_time else null
@@ -610,6 +630,8 @@ private class LogExtra(
             ).joinToString(" · ")
             return LogExtra(
                 frtMs = d("frt"),
+                promptTokens = log.prompt_tokens,
+                claude = b("claude"),
                 cacheRead = l("cache_tokens"),
                 cacheWrite5m = l("cache_creation_tokens_5m"),
                 cacheWrite1h = l("cache_creation_tokens_1h"),
@@ -624,6 +646,8 @@ private class LogExtra(
                 upstreamModel = str("upstream_model_name"),
                 isMapped = b("is_model_mapped"),
                 streamEnd = streamEnd,
+                streamFailed = (stream?.get("status") as? kotlinx.serialization.json.JsonPrimitive)?.content == "error",
+                streamEndReason = (stream?.get("end_reason") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty(),
             )
         }
     }
@@ -641,14 +665,6 @@ private fun frtColor(seconds: Double): Color = when (FirstTokenPace.of(seconds))
 }
 
 @Composable
-private fun durationColor(seconds: Long): Color = when {
-    seconds <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-    seconds <= 10 -> MaterialTheme.colorScheme.onSurface
-    seconds <= 30 -> StatusColors.warn
-    else -> StatusColors.bad
-}
-
-@Composable
 private fun Metric(label: String, value: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
@@ -659,6 +675,13 @@ private fun Metric(label: String, value: String, modifier: Modifier = Modifier, 
         modifier = modifier, style = MaterialTheme.typography.labelMedium, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }
+
+/** Like [Metric], but for figures that should not compete with the ones above them. */
+@Composable
+private fun QuietMetric(label: String, value: String, color: Color) = Text(
+    buildAnnotatedString { append(label); append(' '); withStyle(SpanStyle(color = color)) { append(value) } },
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false,
+)
 
 /** "Show only this …" shortcuts: narrows the list to a value of the expanded row without typing it. */
 @Composable
@@ -693,22 +716,13 @@ private fun compactTokens(n: Long): String = when {
 private fun fmtSeconds(seconds: Double): String =
     if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${kotlin.math.ceil(seconds).toLong()}s"
 
-/** Colours used consistently for the same kind of field across list rows and detail lines. */
-private object FieldColors {
-    val user: Color @Composable get() = legible(Color(0xFF7C3AED))
-    val token: Color @Composable get() = legible(Color(0xFF0F766E))
-    val channel: Color @Composable get() = legible(Color(0xFF2563EB))
-    val group: Color @Composable get() = legible(Color(0xFF6B7280))
-    val model: Color @Composable get() = legible(Color(0xFFB45309))
-}
-
 /** Icon + value on one line; renders an empty cell for a blank value so the grid keeps its columns. */
 @Composable
-private fun FieldText(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+private fun FieldText(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (value.isNotBlank()) {
-            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(13.dp))
-            Text(value, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+            Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
         }
     }
 }
@@ -796,7 +810,7 @@ private fun ErrorDigestStrip(digest: ErrorDigest, filter: LogFilter, hidden: Boo
                 AssistChip(
                     onClick = { onFilter { it.copy(type = LogType.ERROR, channel = id.toString()) } },
                     label = { Text("${if (hidden) "#$id" else name} ×$count") },
-                    leadingIcon = { Icon(Icons.Default.Dns, contentDescription = "渠道", tint = FieldColors.channel, modifier = Modifier.size(14.dp)) },
+                    leadingIcon = { Icon(Icons.Default.Dns, contentDescription = "渠道", tint = muted, modifier = Modifier.size(14.dp)) },
                 )
             }
             models.forEach { (model, count) ->
