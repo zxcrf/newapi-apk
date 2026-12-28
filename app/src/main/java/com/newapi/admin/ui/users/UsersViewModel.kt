@@ -6,6 +6,7 @@ import com.newapi.admin.data.api.ApiResult
 import com.newapi.admin.data.model.AdminUser
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.data.model.UserRole
+import com.newapi.admin.data.ops.RiskFocus
 import com.newapi.admin.data.ops.UserRisk
 import com.newapi.admin.data.ops.UserRisks
 import com.newapi.admin.data.ops.UserUsage
@@ -32,8 +33,15 @@ data class UserFilter(
     val scope: UserScope = UserScope.ALL,
     val group: String = "",
     val sort: UserSort = UserSort.TODAY,
+    /** Set by a tap on an alert: only the users that alert is about, worst first instead of by [sort]. */
+    val risk: RiskFocus? = null,
 ) {
     val isDefault: Boolean get() = copy(keyword = keyword.trim()) == UserFilter()
+}
+
+/** A filter another screen wants applied when the users tab opens: the alert the operator tapped on the overview. */
+object UserFilterRequest {
+    val pending = MutableStateFlow<UserFilter?>(null)
 }
 
 class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
@@ -79,6 +87,14 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
             truncationTold = true
             Graph.notify("用户过多，仅在最近注册的 ${all.size} 个用户中查找")
         }
+        if (f.risk != null) {
+            // The alert's own list, from the figures read just now, so the rows are the ones it counted.
+            val risks = Graph.ops.risks() ?: return ApiResult.Err("站点没有按用户记录用量，无法判断哪些用户${f.risk.label}")
+            _risks.value = risks
+            val wanted = UserRisks.select(risks, f.risk).map { it.user }
+            val hits = select(wanted, f, usage.orEmpty(), keepOrder = true)
+            return ApiResult.Ok(Paged(items = hits.drop((page - 1) * pageSize).take(pageSize), total = hits.size, page = page, page_size = pageSize))
+        }
         if (page == 1) refreshRisks()
         val hits = select(all, f, usage.orEmpty())
         return ApiResult.Ok(Paged(items = hits.drop((page - 1) * pageSize).take(pageSize), total = hits.size, page = page, page_size = pageSize))
@@ -89,7 +105,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
         viewModelScope.launch { Graph.ops.risks()?.let { _risks.value = it } }
     }
 
-    private fun select(all: List<AdminUser>, f: UserFilter, usage: Map<String, UserUsage>): List<AdminUser> {
+    private fun select(all: List<AdminUser>, f: UserFilter, usage: Map<String, UserUsage>, keepOrder: Boolean = false): List<AdminUser> {
         val needle = f.keyword.trim()
         fun String?.hit() = this?.contains(needle, ignoreCase = true) == true
         val hits = all.filter { u ->
@@ -102,7 +118,7 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
                 } &&
                 (needle.isEmpty() || u.remark.hit() || u.display_name.hit() || u.username.hit() || u.email.hit() || u.id.toString() == needle.removePrefix("#"))
         }
-        val sorted = when (f.sort) {
+        val sorted = if (keepOrder) hits else when (f.sort) {
             UserSort.TODAY -> UserRisks.byTodaySpend(hits, usage)
             UserSort.NEWEST -> hits.sortedByDescending { it.id }
             UserSort.LAST_LOGIN -> hits.sortedByDescending { it.last_login_at ?: 0 }
@@ -125,6 +141,14 @@ class UsersViewModel : PagedViewModel<AdminUser>(pageSize = 30) {
     fun setScope(v: UserScope) { _filter.update { it.copy(scope = v) }; search() }
     fun setGroup(v: String) { _filter.update { it.copy(group = v) }; search() }
     fun setSort(v: UserSort) { _filter.update { it.copy(sort = v) }; search() }
+    fun setRisk(v: RiskFocus?) { _filter.update { it.copy(risk = v) }; search() }
+
+    /** Shows what an alert is about. Anything typed or picked before would hide some of it, so it is dropped. */
+    fun apply(request: UserFilter) {
+        searchJob?.cancel()
+        _filter.value = request
+        refresh()
+    }
 
     /** Pull-to-refresh: also drops the cached full list. */
     fun reload() { forceReload = true; refresh(silent = true) }

@@ -40,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.data.ops.Attention
+import com.newapi.admin.data.ops.RiskFocus
 import com.newapi.admin.data.ops.RiskKind
 import com.newapi.admin.data.ops.UserRisk
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -107,6 +109,16 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
     // Disabled accounts the server seeds to hold names like "admin"; folded away so real users stay on top.
     val (reserved, regular) = state.items.partition { it.isReservedPlaceholder }
     var pickGroup by remember { mutableStateOf(false) }
+    var pickRisk by remember { mutableStateOf(false) }
+    val focus = filter.risk
+    val riskById = remember(risks) { risks.associateBy { it.user.id } }
+
+    // An alert tapped on the overview arrives here as a ready-made filter.
+    LaunchedEffect(Unit) {
+        UserFilterRequest.pending.collect { request ->
+            if (request != null) { UserFilterRequest.pending.value = null; vm.apply(request) }
+        }
+    }
 
     val listState = rememberLazyListState()
     ScrollToTopOnChange(listState, filter.toString())
@@ -129,7 +141,13 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
                     scrollBehavior = scrollBehavior,
                 )
                 FilterStrip {
-                    MenuChip(UserSort.entries.map { it to it.label }, filter.sort, vm::setSort, active = filter.sort != UserSort.TODAY)
+                    // First in the strip: it decides which users are listed at all, and in what order.
+                    PickerChip(
+                        if (focus == null) "告警" else focus.label + if (state.loading || state.refreshing) "" else " · ${state.total}",
+                        active = focus != null, onClick = { pickRisk = true }, onClear = { vm.setRisk(null) },
+                    )
+                    // An alert brings its own order, worst first, so there is nothing to choose while one is shown.
+                    if (focus == null) MenuChip(UserSort.entries.map { it to it.label }, filter.sort, vm::setSort, active = filter.sort != UserSort.TODAY)
                     PickerChip(
                         filter.group.ifEmpty { "分组" }, active = filter.group.isNotEmpty(),
                         onClick = { pickGroup = true }, onClear = { vm.setGroup("") },
@@ -147,9 +165,11 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
             onLoadMore = vm::loadMore,
             modifier = Modifier.padding(padding),
             listState = listState,
-            emptyText = "没有找到用户",
+            emptyText = if (focus != null) "现在没有${focus.label}的用户" else "没有找到用户",
             // Opening the tab shows who needs attention today before any search or filter.
-            header = if (!filter.isDefault || risks.isEmpty() || state.items.isEmpty()) null else ({
+            header = if (focus != null) ({
+                item(key = "focus") { FocusNote(focus, onClear = { vm.setRisk(null) }) }
+            }) else if (!filter.isDefault || risks.isEmpty() || state.items.isEmpty()) null else ({
                 item(key = "attention") { SectionTitle("需要关注 · ${risks.size} 位") }
                 items(if (allRisks) risks else risks.take(RISKS_SHOWN), key = { "risk-${it.user.id}" }) { r ->
                     RiskCard(r, onClick = { editTarget = r.user }, onQuota = { quotaTarget = r.user }, onLogs = { onOpenLogs(r.user.username) })
@@ -168,7 +188,10 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
                 }
             }
             items(regular, key = { it.id }) { u ->
-                UserCard(
+                // Under an alert each row leads with the figures that set it off. A user no longer at risk, topped up a moment ago, falls back to the plain card.
+                val risk = if (focus != null) riskById[u.id] else null
+                if (risk != null) RiskCard(risk, onClick = { editTarget = u }, onQuota = { quotaTarget = u }, onLogs = { onOpenLogs(u.username) })
+                else UserCard(
                     user = u,
                     today = usage?.let { it[u.username]?.today ?: 0 },
                     isSelf = me?.id == u.id,
@@ -190,6 +213,13 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
         }
     }
 
+    if (pickRisk) {
+        PickerSheet(
+            title = "只看有这类告警的用户", options = RiskFocus.entries.map { PickerOption(it, it.label, it.order) }, selected = focus,
+            onPick = { if (it != focus) vm.setRisk(it); pickRisk = false }, onDismiss = { pickRisk = false },
+            onClear = if (focus != null) ({ vm.setRisk(null); pickRisk = false }) else null,
+        )
+    }
     if (pickGroup) {
         PickerSheet(
             title = "按分组筛选",
@@ -311,6 +341,15 @@ private fun UserCard(
 }
 
 private const val RISKS_SHOWN = 5
+
+/** Says which alert the list is showing and how it is ordered, with the way back to every user. */
+@Composable
+private fun FocusNote(focus: RiskFocus, onClear: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("只看${focus.label}的用户 · ${focus.order}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        TextButton(onClick = onClear) { Text("看全部用户") }
+    }
+}
 
 /** One user that needs attention, with the numbers behind the verdict and the top-up one tap away. */
 @Composable

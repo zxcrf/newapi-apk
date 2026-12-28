@@ -39,6 +39,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +83,11 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
     var agreementTarget by remember { mutableStateOf<FollowCard?>(null) }
     var topUpTarget by remember { mutableStateOf<FollowCard?>(null) }
 
+    // The overview's alert about agreements asks for just the users it counted.
+    LaunchedEffect(Unit) {
+        FollowsRequest.dueOnly.collect { wanted -> if (wanted) { FollowsRequest.dueOnly.value = false; vm.setDueOnly(true) } }
+    }
+
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -101,7 +110,9 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
                     item { Summary(state.cards, Modifier.padding(horizontal = 12.dp)) }
                     item {
-                        SortBar(state.sort, vm::setSort)
+                        val due = state.due.size
+                        if (state.dueOnly) DueNote(due, loading = state.cards.any { it.loading }, onClear = { vm.setDueOnly(false) })
+                        else SortBar(state.sort, vm::setSort)
                     }
                     stickyHeader { TableHeader() }
                     items(state.sorted, key = { it.followed.id }) { card ->
@@ -126,6 +137,22 @@ fun FollowsScreen(onBack: () -> Unit, onAddUsers: () -> Unit, vm: FollowsViewMod
     topUpTarget?.let { c -> TopUpConfirm(c, onConfirm = { vm.topUpAgreed(c); topUpTarget = null }, onDismiss = { topUpTarget = null }) }
     unfollowTarget?.let { c ->
         ConfirmDialog("取消关注", "不再关注「${c.name}」？", onConfirm = { vm.unfollow(c); unfollowTarget = null }, onDismiss = { unfollowTarget = null }, confirmText = "取消关注")
+    }
+}
+
+/** Stands in for the sort bar while only the users below their agreement are listed. */
+@Composable
+private fun DueNote(count: Int, loading: Boolean, onClear: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(
+            selected = true, onClick = onClear, label = { Text("低于约定 · $count") },
+            trailingIcon = { Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(18.dp)) },
+        )
+        Text(
+            if (count == 0) (if (loading) "正在读取余额…" else "现在没有人低于约定余额") else "差得多的在前",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 8.dp),
+        )
+        TextButton(onClick = onClear) { Text("看全部") }
     }
 }
 

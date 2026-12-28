@@ -90,8 +90,20 @@ data class FollowsUiState(
     val cards: List<FollowCard> = emptyList(),
     val refreshing: Boolean = false,
     val sort: FollowSort = FollowSort.URGENT,
+    /** Set by a tap on the alert: only the users below their top-up agreement, the biggest shortfall first instead of by [sort]. */
+    val dueOnly: Boolean = false,
 ) {
-    val sorted: List<FollowCard> get() = sort.apply(cards)
+    val due: List<FollowCard> get() = dueFirst(cards)
+    val sorted: List<FollowCard> get() = if (dueOnly) due else sort.apply(cards)
+}
+
+/** The followed users that are owed their agreed top-up, whoever is furthest below the agreed balance first. */
+fun dueFirst(cards: List<FollowCard>): List<FollowCard> =
+    cards.filter { it.due != null }.sortedByDescending { c -> (c.due?.floor ?: 0) - (c.user?.quota ?: 0) }
+
+/** Asks the follow screen to open on the users below their agreement: the alert the operator tapped on the overview. */
+object FollowsRequest {
+    val dueOnly = MutableStateFlow(false)
 }
 
 fun usageWindowStart(now: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
@@ -153,6 +165,8 @@ class FollowsViewModel : ViewModel() {
             _state.update { it.copy(refreshing = false) }
         }
     }
+
+    fun setDueOnly(v: Boolean) = _state.update { it.copy(dueOnly = v) }
 
     fun setSort(sort: FollowSort) {
         _state.update { it.copy(sort = sort) }

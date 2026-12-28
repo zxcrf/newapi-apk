@@ -57,6 +57,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.Close
+import com.newapi.admin.data.ops.UpstreamAlerts
+import com.newapi.admin.data.ops.UpstreamFocus
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.Graph
@@ -94,6 +98,19 @@ fun UpstreamScreen(onBack: () -> Unit, vm: UpstreamViewModel = viewModel()) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var openAccount by rememberSaveable { mutableStateOf<Int?>(null) }
+    // Only the wallets the low-balance alert counted: the ones below their line that are not silenced.
+    var lowOnly by rememberSaveable { mutableStateOf(false) }
+    // An alert tapped on the overview says which half of this screen it is about.
+    LaunchedEffect(Unit) {
+        UpstreamRequest.pending.collect { focus ->
+            if (focus != null) {
+                UpstreamRequest.pending.value = null
+                tab = if (focus == UpstreamFocus.ABNORMAL) 1 else 0
+                lowOnly = focus == UpstreamFocus.LOW
+                if (focus == UpstreamFocus.ABNORMAL) vm.setFilter(KeyFilter.ABNORMAL)
+            }
+        }
+    }
     val permission = rememberNotificationPermission()
     val data = state.data
     val ready = data != null && data.accounts.isNotEmpty()
@@ -126,8 +143,9 @@ fun UpstreamScreen(onBack: () -> Unit, vm: UpstreamViewModel = viewModel()) {
                     },
                 )
                 if (ready) {
-                    val low = data!!.accounts.count { alerts.config.line(it.id, data.setting).isLow(it) }
-                    val abnormal = data.keys.sumOf { k -> k.days.count { it.status == VerdictStatus.ABNORMAL } }
+                    // The same counts as the overview's alerts, so the number tapped there is the number found here.
+                    val low = UpstreamAlerts.low(data!!, alerts.config).size
+                    val abnormal = UpstreamAlerts.abnormalDays(data)
                     TabRow(selectedTabIndex = tab) {
                         Tab(tab == 0, onClick = { tab = 0 }, modifier = Modifier.padding(vertical = 10.dp)) { TabLabel("余额", low, "不足") }
                         Tab(tab == 1, onClick = { tab = 1 }, modifier = Modifier.padding(vertical = 10.dp)) { TabLabel("对账", abnormal, "异常") }
@@ -149,7 +167,7 @@ fun UpstreamScreen(onBack: () -> Unit, vm: UpstreamViewModel = viewModel()) {
                         tab == 0 -> {
                             if (!data.setting.enabled) item { TurnOn(state.saving) { vm.saveSetting(mapOf("enabled" to true)) } }
                             else if (alerts.config.enabled && !permission.granted) item { PermissionBanner(permission.request) }
-                            balances(data, alerts.config) { openAccount = it.id }
+                            balances(data, alerts.config, lowOnly, onLowOnly = { lowOnly = it }) { openAccount = it.id }
                         }
                         else -> reconciliation(data, state, vm)
                     }
@@ -210,7 +228,9 @@ private fun PermissionBanner(onRequest: () -> Unit) {
 
 // ------------------------------------------------------------------ balances
 
-private fun LazyListScope.balances(data: BillingOverview, config: AlertConfig, onOpen: (BillingAccount) -> Unit) {
+private fun LazyListScope.balances(data: BillingOverview, config: AlertConfig, lowOnly: Boolean, onLowOnly: (Boolean) -> Unit, onOpen: (BillingAccount) -> Unit) {
+    val low = UpstreamAlerts.low(data, config)
+    val silenced = UpstreamAlerts.lowMuted(data, config)
     item {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -221,8 +241,24 @@ private fun LazyListScope.balances(data: BillingOverview, config: AlertConfig, o
             }
         }
     }
-    items(sortAccounts(data.accounts), key = { "wallet ${it.id}" }) { account ->
+    if (low.isNotEmpty() || lowOnly) item {
+        FilterStrip(Modifier.padding(bottom = 2.dp)) {
+            FilterChip(
+                selected = lowOnly, onClick = { onLowOnly(!lowOnly) }, label = { Text("余额不足 · ${low.size}") },
+                trailingIcon = if (lowOnly) ({ Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(18.dp)) }) else null,
+            )
+            if (lowOnly) Text("最先用完的在前", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (lowOnly && low.isEmpty()) item { Notice("现在没有余额不足的钱包", "低于提醒线、且没有设为不提醒的钱包才会列在这里。") }
+    items(if (lowOnly) low else sortAccounts(data.accounts), key = { "wallet ${it.id}" }) { account ->
         WalletCard(account, data.keys.filter { it.account_id == account.id }, config.line(account.id, data.setting).isLow(account), config, onClick = { onOpen(account) })
+    }
+    if (lowOnly && silenced.isNotEmpty()) item {
+        Text(
+            "另有 ${silenced.size} 个钱包也低于提醒线，但已设为不提醒：${silenced.joinToString("、") { it.name }}",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
+        )
     }
 }
 
@@ -284,8 +320,14 @@ private fun LazyListScope.reconciliation(data: BillingOverview, state: UpstreamU
     }
     val shown = active.filter(state.filter::matches)
     if (shown.isEmpty()) item { Notice("没有符合条件的账单差异", "上游扣费与本站用量的差在容许误差内时，不算异常。") }
-    sortAccounts(data.accounts).forEach { account ->
-        val keys = shown.filter { it.account_id == account.id }
+    // Looking for anomalies, the key with the most unexplained money comes first; otherwise wallets keep their usual order.
+    val worstFirst = state.filter == KeyFilter.ABNORMAL
+    if (worstFirst && shown.isNotEmpty()) item {
+        Text("只看有计费异常的密钥 · 对不上的金额大的在前", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+    }
+    val accounts = if (worstFirst) data.accounts.sortedByDescending { a -> shown.filter { it.account_id == a.id }.sumOf(::abnormalAmount) } else sortAccounts(data.accounts)
+    accounts.forEach { account ->
+        val keys = shown.filter { it.account_id == account.id }.let { if (worstFirst) it.sortedByDescending(::abnormalAmount) else it }
         if (keys.isEmpty()) return@forEach
         item(key = "head ${account.id}") { SectionTitle(account.name) }
         items(keys, key = { "key ${it.id}" }) { key -> KeyCard(key, onDay = { vm.openDay(DaySelection(key, it.day)) }) }
