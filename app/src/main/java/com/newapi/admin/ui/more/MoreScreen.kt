@@ -19,11 +19,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
@@ -73,6 +75,7 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
     val auth by Graph.store.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var confirmLogout by remember { mutableStateOf(false) }
+    var changeAddress by remember { mutableStateOf(false) }
     val user = auth.user
     val isRoot = user?.isRoot == true
 
@@ -90,7 +93,11 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
                         Text(user?.display_name?.ifBlank { null } ?: user?.username ?: auth.username, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Text("@${user?.username ?: auth.username} · ${UserRole.label(user?.role ?: 0)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Spacer(Modifier.height(4.dp))
-                        Text(auth.baseUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer, fontFamily = FontFamily.Monospace)
+                        Row(Modifier.clickable(onClickLabel = "更换服务端地址") { changeAddress = true }, verticalAlignment = Alignment.CenterVertically) {
+                            Text(auth.baseUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
                         Spacer(Modifier.height(6.dp))
                         Row {
                             when (auth.mode) {
@@ -136,6 +143,8 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
                         }
                     }
                     HorizontalDivider()
+                    MenuRow(Icons.Default.SwapHoriz, "更换服务端地址", "域名不稳定时换到站点的另一个地址，不用重新登录") { changeAddress = true }
+                    HorizontalDivider()
                     MenuRow(Icons.Default.VpnKey, "访问令牌", "生成 / 吊销 nap_ 访问令牌，用于访问令牌登录或脚本调用") { onNavigate(Routes.ACCESS_TOKENS) }
                     HorizontalDivider()
                     MenuRow(Icons.Default.Logout, "退出登录", "清除本机保存的会话与密码", danger = true) { confirmLogout = true }
@@ -151,6 +160,7 @@ fun MoreScreen(onNavigate: (String) -> Unit) {
         }
     }
 
+    if (changeAddress) SiteAddressDialog(onDismiss = { changeAddress = false })
     if (confirmLogout) {
         ConfirmDialog("退出登录", "确定退出？将清除本机保存的登录会话与密码。", onConfirm = { confirmLogout = false; scope.launch { Graph.service.logout() } }, onDismiss = { confirmLogout = false }, confirmText = "退出", destructive = true)
     }

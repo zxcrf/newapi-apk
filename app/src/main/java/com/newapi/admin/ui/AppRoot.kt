@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -128,7 +129,8 @@ fun AppRoot() {
             Box(Modifier.padding(padding)) { LoginScreen() }
         }
     } else {
-        MainScaffold(snackbar)
+        // A site reached under another address starts over on the overview, so every screen loads from that address.
+        key(auth.baseUrl) { MainScaffold(snackbar) }
         StepUpHost()
     }
 }

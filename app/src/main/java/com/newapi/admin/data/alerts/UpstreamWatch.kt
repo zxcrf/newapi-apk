@@ -28,10 +28,16 @@ class UpstreamWatch(private val context: Context, private val session: SessionSt
 
     private data class Plan(val baseUrl: String, val minutes: Int?)
 
+    @Volatile private var last: Plan? = null
+
+    /** The signed-in site is about to be reached under [baseUrl]. It is still the same site, so its notifications stand. */
+    fun siteMoved(baseUrl: String) {
+        last = last?.copy(baseUrl = baseUrl)
+    }
+
     /** Keeps the periodic work in step with the signed-in account and the settings. */
     fun start(scope: CoroutineScope) {
         scope.launch {
-            var last: Plan? = null
             combine(session.state, alerts.site) { s, site ->
                 Plan(s.baseUrl, site.config.intervalMinutes.takeIf { s.isLoggedIn && s.user?.isAdmin == true && site.config.enabled })
             }.distinctUntilChanged().collect { plan ->

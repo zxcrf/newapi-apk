@@ -9,6 +9,7 @@ import com.newapi.admin.data.api.ApiClient
 import com.newapi.admin.data.api.NewApiService
 import com.newapi.admin.data.auth.PersistentCookieJar
 import com.newapi.admin.data.auth.SessionStore
+import com.newapi.admin.data.auth.SiteAddress
 import com.newapi.admin.data.ops.OpsRepository
 import com.newapi.admin.ui.logs.LogPrivacy
 import kotlinx.coroutines.MainScope
@@ -34,6 +35,9 @@ object Graph {
     lateinit var ops: OpsRepository
         private set
 
+    lateinit var site: SiteAddress
+        private set
+
     /** One-line notices surfaced as snackbars by the root scaffold. */
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
@@ -54,6 +58,7 @@ object Graph {
         ops = OpsRepository(service, store)
         alerts = AlertStore(context.applicationContext, store)
         watch = UpstreamWatch(context.applicationContext, store, alerts)
+        site = SiteAddress(store, client, service, follows, alerts, watch)
     }
 }
 

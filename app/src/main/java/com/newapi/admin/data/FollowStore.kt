@@ -68,16 +68,39 @@ class FollowStore(context: Context, private val session: SessionStore) {
     fun setAgreement(id: Int, agreement: TopUpAgreement?) {
         val site = session.current.baseUrl
         val ofSite = agreementsBySite.value[site].orEmpty()
-        val next = agreementsBySite.value + (site to if (agreement == null) ofSite - id else ofSite + (id to agreement))
-        prefs.edit().putString(AGREEMENTS_KEY, AppJson.encodeToString(agreementSerializer, next)).apply()
-        agreementsBySite.value = next
+        saveAgreements(agreementsBySite.value + (site to if (agreement == null) ofSite - id else ofSite + (id to agreement)))
+    }
+
+    /**
+     * Gives [to] the list and agreements of [from]: the same site under another address. What was kept under [to]
+     * before stays behind what moves in.
+     */
+    @Synchronized
+    fun copySite(from: String, to: String) {
+        saveFollows(bySite.value.withSiteCopied(from, to) { moving, there -> (moving + there).distinctBy { it.id } })
+        saveAgreements(agreementsBySite.value.withSiteCopied(from, to) { moving, there -> there + moving })
     }
 
     @Synchronized
-    private fun edit(transform: (List<FollowedUser>) -> List<FollowedUser>) {
-        val next = bySite.value + (session.current.baseUrl to transform(current))
+    fun dropSite(site: String) {
+        saveFollows(bySite.value - site)
+        saveAgreements(agreementsBySite.value - site)
+    }
+
+    @Synchronized
+    private fun edit(transform: (List<FollowedUser>) -> List<FollowedUser>) =
+        saveFollows(bySite.value + (session.current.baseUrl to transform(current)))
+
+    private fun saveFollows(next: Map<String, List<FollowedUser>>) {
+        if (next == bySite.value) return
         prefs.edit().putString(KEY, AppJson.encodeToString(serializer, next)).apply()
         bySite.value = next
+    }
+
+    private fun saveAgreements(next: Map<String, Map<Int, TopUpAgreement>>) {
+        if (next == agreementsBySite.value) return
+        prefs.edit().putString(AGREEMENTS_KEY, AppJson.encodeToString(agreementSerializer, next)).apply()
+        agreementsBySite.value = next
     }
 
     private companion object {
