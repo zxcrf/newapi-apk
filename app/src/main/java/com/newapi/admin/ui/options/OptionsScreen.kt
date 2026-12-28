@@ -28,6 +28,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** An option another screen wants looked up when this one opens: the one an alert on the overview is about. */
+object OptionsRequest {
+    val keyword = MutableStateFlow<String?>(null)
+}
 
 data class OptionsUiState(
     val loading: Boolean = true,
@@ -118,6 +124,9 @@ private val sensitiveHints = listOf("Secret", "Token", "Password", "Key", "SMTP"
 fun OptionsScreen(onBack: () -> Unit, vm: OptionsViewModel = viewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<OptionItem?>(null) }
+    LaunchedEffect(Unit) {
+        OptionsRequest.keyword.collect { key -> if (key != null) { OptionsRequest.keyword.value = null; vm.setKeyword(key) } }
+    }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),

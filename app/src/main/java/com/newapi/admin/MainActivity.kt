@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         // Notifications posted by an older version still carry the boolean.
         val route = intent.getStringExtra(EXTRA_OPEN_ROUTE) ?: if (intent.getBooleanExtra(EXTRA_OPEN_UPSTREAM, false)) Routes.UPSTREAM else return
         // Any app can start this activity, so only the screens that notifications lead to are accepted.
-        if (route in listOf(Routes.UPSTREAM, Routes.CHANNELS, Routes.DASHBOARD)) RouteRequest.pending.value = route
+        RouteRequest.follow(route)
     }
 
     companion object {

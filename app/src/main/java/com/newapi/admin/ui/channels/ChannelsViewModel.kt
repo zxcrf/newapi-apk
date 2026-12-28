@@ -7,10 +7,14 @@ import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.Paged
 import com.newapi.admin.data.model.UpstreamRateSummary
+import com.newapi.admin.data.ops.ChannelAlerts
+import com.newapi.admin.data.ops.ChannelFocus
 import com.newapi.admin.data.ops.ChannelTraffic
 import com.newapi.admin.data.ops.byChannel
 import com.newapi.admin.ui.common.PagedViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,9 +29,24 @@ data class ChannelFilter(
     val group: String = "",
     val sortBy: String = "priority",
     val sortOrder: String = "desc",
+    /**
+     * Set by a tap on an alert: only the channels that alert is about, in its own order instead of [sortBy]. The other
+     * conditions still narrow it.
+     */
+    val focus: ChannelFocus? = null,
+    /** For [ChannelFocus.GROUP_FAULT]: the groups whose channels are wanted, and what their probe said. */
+    val focusGroups: List<String> = emptyList(),
+    val focusNote: String = "",
 ) {
     /** Nothing narrows the list, so the channels that need attention can be pinned above it. */
-    val isUnfiltered: Boolean get() = keyword.isBlank() && status.isEmpty() && type == null && group.isEmpty()
+    val isUnfiltered: Boolean get() = keyword.isBlank() && status.isEmpty() && type == null && group.isEmpty() && focus == null
+
+    fun without(focus: ChannelFocus?): ChannelFilter = copy(focus = focus, focusGroups = emptyList(), focusNote = "")
+}
+
+/** A filter another screen wants applied when the channel tab opens: the alert the operator tapped on the overview. */
+object ChannelFilterRequest {
+    val pending = MutableStateFlow<ChannelFilter?>(null)
 }
 
 /** Channels that need the operator: switched off by the server, or doing badly on real traffic. */
@@ -60,6 +79,7 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
     override fun keyOf(item: Channel): Any = item.id
 
     override suspend fun fetch(page: Int): ApiResult<Paged<Channel>> {
+        _filter.value.focus?.let { return fetchFocused(_filter.value, it) }
         if (page == 1) {
             viewModelScope.launch { service.upstreamRateSummaries().getOrNull()?.let { list -> _costs.value = list.associateBy { it.channel_id } } }
             viewModelScope.launch {
@@ -80,6 +100,46 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
             service.searchChannels(f.keyword.trim(), page, pageSize, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null }, sortBy = f.sortBy, sortOrder = f.sortOrder)
         }
     }
+
+    /**
+     * The channels one alert is about. What makes a channel belong, real failures or a missed margin, is not something
+     * the server can filter or sort by, so every channel is read and the alert's own rule picks and orders them. That
+     * rule is the one the overview counted with, on figures read now rather than when the overview was drawn.
+     */
+    private suspend fun fetchFocused(f: ChannelFilter, focus: ChannelFocus): ApiResult<Paged<Channel>> = coroutineScope {
+        val healthD = async { if (Graph.store.current.user?.isRoot == true) service.channelHealth().getOrNull() else null }
+        val costsD = async { service.upstreamRateSummaries().getOrNull() }
+        val all = mutableListOf<Channel>()
+        var page = 1
+        while (page <= MAX_PAGES) {
+            val r = if (f.keyword.isBlank()) service.channels(page, ALL_PAGE_SIZE, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null }, sortBy = "priority", sortOrder = "desc")
+            else service.searchChannels(f.keyword.trim(), page, ALL_PAGE_SIZE, status = f.status.ifBlank { null }, type = f.type, group = f.group.ifBlank { null }, sortBy = "priority", sortOrder = "desc")
+            when (r) {
+                is ApiResult.Ok -> {
+                    all += r.data.items
+                    if (r.data.items.isEmpty() || all.size >= r.data.total) break
+                    page++
+                }
+                is ApiResult.Err -> return@coroutineScope r
+            }
+        }
+        val channels = all.distinctBy { it.id }
+        val traffic = healthD.await()?.takeIf { it.enabled }?.byChannel().orEmpty()
+        val costs = costsD.await().orEmpty()
+        _costs.value = costs.associateBy { it.channel_id }
+        _attention.value = ChannelAttention(ChannelAlerts.autoDisabled(channels), traffic)
+        val hits = ChannelAlerts.select(focus, channels, traffic, costs, f.focusGroups)
+        ApiResult.Ok(Paged(items = hits, total = hits.size, page = 1, page_size = hits.size.coerceAtLeast(1)))
+    }
+
+    /** Shows what an alert is about. Anything typed or picked before would hide some of it, so it is dropped. */
+    fun apply(request: ChannelFilter) {
+        searchJob?.cancel()
+        _filter.value = request
+        refresh()
+    }
+
+    fun setFocus(v: ChannelFocus?) { _filter.update { it.without(v) }; search() }
 
     private var searchJob: Job? = null
 
@@ -178,6 +238,11 @@ class ChannelsViewModel : PagedViewModel<Channel>(pageSize = 30) {
                 is ApiResult.Err -> Graph.notify(r.message)
             }
         }
+    }
+
+    private companion object {
+        const val ALL_PAGE_SIZE = 100
+        const val MAX_PAGES = 50
     }
 
     fun deleteDisabled() {

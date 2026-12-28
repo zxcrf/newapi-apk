@@ -10,6 +10,7 @@ import com.newapi.admin.data.model.BillingDayDetail
 import com.newapi.admin.data.model.BillingKey
 import com.newapi.admin.data.model.BillingOverview
 import com.newapi.admin.data.model.VerdictStatus
+import com.newapi.admin.data.ops.UpstreamFocus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,12 +18,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import kotlin.math.abs
 
 enum class KeyFilter(val label: String, val status: String?) {
     ALL("全部", null), ABNORMAL("计费异常", VerdictStatus.ABNORMAL), EXPLAINED("原因已知", VerdictStatus.EXPLAINED);
 
     fun matches(key: BillingKey): Boolean = status == null || key.total.status == status || key.days.any { it.status == status }
 }
+
+/** What another screen wants shown when the reconciliation screen opens: the alert the operator tapped on the overview. */
+object UpstreamRequest {
+    val pending = MutableStateFlow<UpstreamFocus?>(null)
+}
+
+/** How much of a key's bill is unexplained, for putting the worst key first. */
+fun abnormalAmount(key: BillingKey): Double = key.days.filter { it.status == VerdictStatus.ABNORMAL }.sumOf { abs(it.deviation) }
 
 data class DaySelection(val key: BillingKey, val day: String)
 

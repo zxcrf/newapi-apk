@@ -94,6 +94,7 @@ object Format {
     private val dateShort = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val dateOnly = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    private val minutes = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     fun time(epochSeconds: Long): String = if (epochSeconds <= 0) "—" else dateTime.format(Date(epochSeconds * 1000))
     fun timeShort(epochSeconds: Long): String = if (epochSeconds <= 0) "—" else dateShort.format(Date(epochSeconds * 1000))
@@ -104,6 +105,9 @@ object Format {
         date(epochSeconds) == dateOnly.format(Date()) -> clock.format(Date(epochSeconds * 1000))
         else -> timeShort(epochSeconds)
     }
+
+    /** Hour and minute of a moment that is known to be close to now. */
+    fun hourMinute(epochSeconds: Long): String = if (epochSeconds <= 0) "—" else minutes.format(Date(epochSeconds * 1000))
 
     fun date(epochSeconds: Long): String = if (epochSeconds <= 0) "—" else dateOnly.format(Date(epochSeconds * 1000))
 

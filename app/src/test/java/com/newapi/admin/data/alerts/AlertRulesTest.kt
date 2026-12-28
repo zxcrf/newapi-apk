@@ -140,7 +140,7 @@ class AlertRulesTest {
         val next = AlertRules.channels(listOf(autoDisabled(1), autoDisabled(2, "余额不足")), AlertConfig(), AlertOutcome(stock.state))
         assertEquals("渠道被自动禁用：渠道2", next.channels!!.title)
         assertEquals(listOf("余额不足"), next.channels!!.lines)
-        assertEquals(AlertRules.ROUTE_CHANNELS, next.channels!!.route)
+        assertEquals("the tap lands on the disabled channels", "channels#AUTO_DISABLED", next.channels!!.route)
         assertNull(AlertRules.channels(listOf(autoDisabled(1), autoDisabled(2)), AlertConfig(), AlertOutcome(next.state)).channels)
 
         val healed = AlertRules.channels(emptyList(), AlertConfig(), AlertOutcome(next.state))

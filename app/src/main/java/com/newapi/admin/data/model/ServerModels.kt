@@ -373,6 +373,8 @@ data class ChannelHealthRow(
     val consecutive_failures: Int = 0,
     val ejected: Boolean = false,
     val ejected_until: Long = 0,
+    /** How many times in a row the group has paused this channel and model; it stays above 0 for a while after they are back. */
+    val ejections: Int = 0,
     val reason: String = "",
     val last_traffic: Long = 0,
     val last_probe_error: String = "",

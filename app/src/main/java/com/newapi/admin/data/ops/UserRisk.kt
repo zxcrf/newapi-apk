@@ -8,6 +8,13 @@ data class UserUsage(val today: Long = 0, val prior: Long = 0, val todayCount: L
 
 enum class RiskKind(val label: String) { NEGATIVE("余额为负"), EMPTY("已用完"), RUNNING_OUT("快用完"), SPIKE("消费突增") }
 
+/** One alert about users, as a view of the users tab: which of the [RiskKind]s it means and what comes first. */
+enum class RiskFocus(val label: String, val order: String) {
+    NEGATIVE("余额为负", "欠得多的在前"),
+    LOW("快用完或已用完", "已用完的在前，其后按还能用几天"),
+    SPIKE("今日消费突增", "今日消费多的在前"),
+}
+
 /** A customer the operator should look at today without having picked them by hand. */
 data class UserRisk(
     val user: AdminUser,
@@ -49,6 +56,17 @@ object UserRisks {
             out[row.username] = if (row.created_at >= todayStart) u.copy(today = u.today + row.quota, todayCount = u.todayCount + row.count) else u.copy(prior = u.prior + row.quota)
         }
         return out
+    }
+
+    /**
+     * The users behind one alert, worst first. The overview counts with this and the users tab lists with this, so the
+     * number on the overview is the number of rows the tap leads to. [risks] is the result of [evaluate].
+     */
+    fun select(risks: List<UserRisk>, focus: RiskFocus): List<UserRisk> = when (focus) {
+        RiskFocus.NEGATIVE -> risks.filter { RiskKind.NEGATIVE in it.kinds }.sortedBy { it.user.quota }
+        // [evaluate] already puts the empty ones first and the rest by the days they have left.
+        RiskFocus.LOW -> risks.filter { RiskKind.EMPTY in it.kinds || RiskKind.RUNNING_OUT in it.kinds }
+        RiskFocus.SPIKE -> risks.filter { RiskKind.SPIKE in it.kinds }.sortedByDescending { it.usage.today }
     }
 
     /**

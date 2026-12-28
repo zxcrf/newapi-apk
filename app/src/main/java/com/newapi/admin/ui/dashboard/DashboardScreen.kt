@@ -70,6 +70,15 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.newapi.admin.data.ops.ChannelFocus
+import com.newapi.admin.data.ops.DueAgreement
+import com.newapi.admin.data.ops.UpstreamFocus
+import com.newapi.admin.ui.channels.ChannelFilter
+import com.newapi.admin.ui.users.UserFilter
+import java.time.LocalDate
+import java.time.ZoneId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.Graph
@@ -95,11 +104,15 @@ import java.util.Locale
 
 @Composable
 fun DashboardScreen(
-    onOpenChannels: () -> Unit,
+    /** Null opens the tab as it was left; a filter opens it on what one alert is about. The same goes for the others. */
+    onOpenChannels: (ChannelFilter?) -> Unit,
     onOpenLogs: (LogFilter) -> Unit,
-    onOpenUsers: () -> Unit,
-    onOpenFollows: () -> Unit,
-    onOpenUpstream: () -> Unit,
+    onOpenUsers: (UserFilter?) -> Unit,
+    /** True to list only the users below their top-up agreement. */
+    onOpenFollows: (Boolean) -> Unit,
+    onOpenUpstream: (UpstreamFocus?) -> Unit,
+    /** Opens the site options on the one named. */
+    onOpenOption: (String) -> Unit,
     vm: DashboardViewModel = viewModel(),
 ) {
     val s by vm.state.collectAsStateWithLifecycle()
@@ -110,26 +123,38 @@ fun DashboardScreen(
     var alertSettings by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val upstream = s.upstream?.takeIf { it.setting.enabled && it.accounts.isNotEmpty() }
-    val report = remember(s, alerts.config, agreements) {
+    // Back from another tab or from the background: figures older than a moment are read again.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshIfStale() }
+    val report = remember(s, alerts.config, agreements, followed) {
         Attention.build(
             AttentionInput(
                 upstream = s.upstream, alertConfig = alerts.config, autoDisabled = s.autoDisabled, health = s.health, costs = s.costs,
                 monitor = s.monitor, perf = s.perf, risks = s.risks,
-                dueAgreements = if (agreements.isEmpty()) null else s.balances?.let { b -> agreements.count { (id, a) -> b[id]?.let(a::isDue) == true } },
-                dataExport = s.status?.enable_data_export,
+                dueAgreements = if (agreements.isEmpty()) null else s.balances?.let { b ->
+                    agreements.mapNotNull { (id, a) ->
+                        b[id]?.takeIf(a::isDue)?.let { quota -> DueAgreement(followed.firstOrNull { it.id == id }?.username ?: "#$id", quota, a.floor, a.topUp) }
+                    }.sortedByDescending { it.floor - it.quota }
+                },
+                dataExport = s.status?.enable_data_export, canEditOptions = s.isRoot,
             ),
             System.currentTimeMillis() / 1000,
         )
     }
     val rangeFilter = if (s.rangeDays <= 7) TimeRange.DAYS7 else TimeRange.DAYS30
+    /** The errors of the stretch the success rate was measured over; the end of the day keeps a later refresh inside it. */
+    fun errorsSince(since: Long): LogFilter =
+        if (since <= 0) LogFilter(type = LogType.ERROR)
+        else LogFilter(type = LogType.ERROR, range = TimeRange.CUSTOM, customStart = since, customEnd = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond() - 1)
     fun open(target: AttentionTarget) = when (target) {
-        AttentionTarget.UPSTREAM -> onOpenUpstream()
-        AttentionTarget.CHANNELS -> onOpenChannels()
-        AttentionTarget.ERROR_LOGS -> onOpenLogs(LogFilter(type = LogType.ERROR))
-        AttentionTarget.USERS -> onOpenUsers()
-        AttentionTarget.FOLLOWS -> onOpenFollows()
-        AttentionTarget.NONE -> Unit
+        is AttentionTarget.Upstream -> onOpenUpstream(target.focus)
+        is AttentionTarget.Channels -> onOpenChannels(ChannelFilter(focus = target.focus, focusGroups = target.groups, focusNote = target.note))
+        is AttentionTarget.ErrorLogs -> onOpenLogs(errorsSince(target.since))
+        is AttentionTarget.Users -> onOpenUsers(UserFilter(risk = target.focus))
+        AttentionTarget.DueFollows -> onOpenFollows(true)
+        is AttentionTarget.Setting -> onOpenOption(target.key)
+        AttentionTarget.None -> Unit
     }
+    val openErrors = { onOpenLogs(errorsSince(s.perf?.window_start ?: 0)) }
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -158,7 +183,7 @@ fun DashboardScreen(
             s.error != null && s.status == null -> ErrorBox(s.error ?: "", Modifier.padding(padding), onRetry = vm::reload)
             else -> PullToRefreshBox(isRefreshing = s.refreshing, onRefresh = vm::reload, modifier = Modifier.padding(padding).fillMaxSize()) {
                 LazyColumn(contentPadding = listPadding(24), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (s.isAdmin) item { AttentionCard(report, loading = s.risksLoading, onOpen = ::open) }
+                    if (s.isAdmin) item { AttentionCard(report, loading = s.risksLoading, checkedAt = s.checkedAt, onOpen = ::open) }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             RevenueTile(s, Modifier.weight(1f).clickable { onOpenLogs(LogFilter(type = LogType.CONSUME)) })
@@ -166,26 +191,26 @@ fun DashboardScreen(
                                 val spent = upstream.accounts.sumOf { it.spent_today }
                                 val revenue = Format.quotaToUsd(s.todayStat?.quota ?: 0)
                                 StatTile(
-                                    "上游今日花费", Format.credit(spent), Modifier.weight(1f).clickable(onClick = onOpenUpstream),
+                                    "上游今日花费", Format.credit(spent), Modifier.weight(1f).clickable { onOpenUpstream(null) },
                                     hint = "粗算毛利 ${Format.credit(revenue - spent, signed = true)}",
                                     accent = MaterialTheme.colorScheme.tertiary,
                                 )
-                            } else SuccessTile(s, Modifier.weight(1f).clickable { open(AttentionTarget.ERROR_LOGS) })
+                            } else SuccessTile(s, Modifier.weight(1f).clickable(onClick = openErrors))
                         }
                     }
                     if (upstream != null) {
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SuccessTile(s, Modifier.weight(1f).clickable { open(AttentionTarget.ERROR_LOGS) })
-                                RunwayTile(upstream, alerts.config, Modifier.weight(1f).clickable(onClick = onOpenUpstream))
+                                SuccessTile(s, Modifier.weight(1f).clickable(onClick = openErrors))
+                                RunwayTile(upstream, alerts.config, Modifier.weight(1f).clickable { onOpenUpstream(null) })
                             }
                         }
                     }
                     item { TrafficRow(s, onOpenChannels) }
-                    upstream?.let { u -> item { UpstreamCard(u, alerts.config, onOpenUpstream) } }
+                    upstream?.let { u -> item { UpstreamCard(u, alerts.config) { onOpenUpstream(null) } } }
                     if (followed.isNotEmpty()) {
                         item {
-                            Card(Modifier.fillMaxWidth().clickable(onClick = onOpenFollows), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Card(Modifier.fillMaxWidth().clickable { onOpenFollows(false) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.Star, contentDescription = null, tint = StatusColors.warn)
                                     Spacer(Modifier.width(10.dp))
@@ -299,14 +324,15 @@ fun DashboardScreen(
 
 /** What needs the operator now, worst first; each line leads to the screen where it can be dealt with. */
 @Composable
-private fun AttentionCard(report: AttentionReport, loading: Boolean, onOpen: (AttentionTarget) -> Unit) {
+private fun AttentionCard(report: AttentionReport, loading: Boolean, checkedAt: Long, onOpen: (AttentionTarget) -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("需要关注", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                else if (report.items.isNotEmpty()) Text("${report.items.size} 项", style = MaterialTheme.typography.labelMedium, color = muted)
+                // The time says how old the lines are; the lists they lead to are read afresh.
+                else if (report.items.isNotEmpty()) Text("${report.items.size} 项 · ${Format.hourMinute(checkedAt)} 检查", style = MaterialTheme.typography.labelMedium, color = muted)
             }
             if (report.items.isEmpty()) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -329,7 +355,7 @@ private fun AttentionLine(item: AttentionItem, onOpen: (AttentionTarget) -> Unit
         AttentionLevel.WARN -> StatusColors.warn
         AttentionLevel.INFO -> StatusColors.info
     }
-    val linked = item.target != AttentionTarget.NONE
+    val linked = item.target != AttentionTarget.None
     Row(Modifier.fillMaxWidth().clickable(enabled = linked) { onOpen(item.target) }.padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(legible(color)))
         Spacer(Modifier.width(10.dp))
@@ -393,16 +419,18 @@ private fun RunwayTile(data: BillingOverview, config: AlertConfig, modifier: Mod
 
 /** Load and channel counts in one thin row: worth a glance, not a tile each. */
 @Composable
-private fun TrafficRow(s: DashboardUiState, onOpenChannels: () -> Unit) {
+private fun TrafficRow(s: DashboardUiState, onOpenChannels: (ChannelFilter?) -> Unit) {
     val auto = s.autoDisabled?.size
     val manual = if (s.disabledChannels >= 0 && auto != null) (s.disabledChannels - auto).coerceAtLeast(0) else null
     val ejected = s.health?.takeIf { it.enabled }?.byChannel()?.values?.count { it.ejected }
-    Card(Modifier.fillMaxWidth().clickable(onClick = onOpenChannels), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    // A count above zero leads to the channels it counts; everything else to the whole tab.
+    fun Modifier.leadsTo(focus: ChannelFocus, count: Int?) = if ((count ?: 0) > 0) clickable { onOpenChannels(ChannelFilter(focus = focus)) } else this
+    Card(Modifier.fillMaxWidth().clickable { onOpenChannels(null) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             MiniStat("RPM / TPM", "${s.todayStat?.rpm ?: 0} / ${Format.number(s.todayStat?.tpm ?: 0)}", Modifier.weight(1.4f))
             MiniStat("启用渠道", if (s.enabledChannels < 0) "—" else s.enabledChannels.toString(), Modifier.weight(1f))
-            MiniStat("自动禁用", auto?.toString() ?: "—", Modifier.weight(1f), color = if ((auto ?: 0) > 0) legible(StatusColors.bad) else MaterialTheme.colorScheme.onSurface)
-            if (ejected != null) MiniStat("路由暂停", ejected.toString(), Modifier.weight(1f), color = if (ejected > 0) legible(StatusColors.warn) else MaterialTheme.colorScheme.onSurface)
+            MiniStat("自动禁用", auto?.toString() ?: "—", Modifier.weight(1f).leadsTo(ChannelFocus.AUTO_DISABLED, auto), color = if ((auto ?: 0) > 0) legible(StatusColors.bad) else MaterialTheme.colorScheme.onSurface)
+            if (ejected != null) MiniStat("路由暂停", ejected.toString(), Modifier.weight(1f).leadsTo(ChannelFocus.EJECTED, ejected), color = if (ejected > 0) legible(StatusColors.warn) else MaterialTheme.colorScheme.onSurface)
             else MiniStat("手动禁用", manual?.toString() ?: "—", Modifier.weight(1f))
         }
     }
