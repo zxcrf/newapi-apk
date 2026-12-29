@@ -74,6 +74,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.newapi.admin.data.ops.ChannelFocus
 import com.newapi.admin.data.ops.DueAgreement
+import com.newapi.admin.data.ops.UpstreamAlerts
 import com.newapi.admin.data.ops.UpstreamFocus
 import com.newapi.admin.ui.channels.ChannelFilter
 import com.newapi.admin.ui.users.UserFilter
@@ -192,7 +193,7 @@ fun DashboardScreen(
                                 val revenue = Format.quotaToUsd(s.todayStat?.quota ?: 0)
                                 StatTile(
                                     "上游今日花费", Format.credit(spent), Modifier.weight(1f).clickable { onOpenUpstream(null) },
-                                    hint = "粗算毛利 ${Format.credit(revenue - spent, signed = true)}",
+                                    hint = "毛利约", hintEnd = Format.credit(revenue - spent, signed = true),
                                     accent = MaterialTheme.colorScheme.tertiary,
                                 )
                             } else SuccessTile(s, Modifier.weight(1f).clickable(onClick = openErrors))
@@ -372,25 +373,27 @@ private fun AttentionLine(item: AttentionItem, onOpen: (AttentionTarget) -> Unit
 private fun RevenueTile(s: DashboardUiState, modifier: Modifier) {
     val today = s.todayStat?.quota ?: 0
     val before = s.yesterdayStat?.quota
-    val hint = when {
-        before == null -> "用户消费，自 00:00 起"
-        before <= 0 -> "昨日同时段没有收入"
-        else -> "昨日同时段 ${Format.quota(before)}，${String.format(Locale.US, "%+.0f%%", (today - before) * 100.0 / before)}"
-    }
-    StatTile("今日收入", Format.quota(today), modifier, hint = hint)
+    // The change sits beside the label so that neither it nor yesterday's figure has to be cut to fit the other.
+    val change = before?.takeIf { it > 0 }?.let { (today - it) * 100.0 / it }
+    StatTile(
+        "今日收入", Format.quota(today), modifier,
+        hint = if (before == null) "自 00:00 起" else "昨日此时", hintEnd = before?.let { Format.quota(it) },
+        badge = change?.let { String.format(Locale.US, "%+.0f%%", it) },
+        badgeColor = legible(if ((change ?: 0.0) < 0) StatusColors.bad else StatusColors.ok),
+    )
 }
 
 /** Share of real requests that succeeded over the last two clock hours. */
 @Composable
 private fun SuccessTile(s: DashboardUiState, modifier: Modifier) {
     val summary = s.perf?.summary
-    val since = s.perf?.window_start?.takeIf { it > 0 }?.let { "自 ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it * 1000))} 起" }
+    val since = s.perf?.window_start?.takeIf { it > 0 }?.let { "${Format.hourMinute(it)} 起" }
     val hint = when {
-        s.perf == null -> "站点没有提供这项数据"
-        summary == null -> "最近两小时没有请求"
-        s.errorLogs > 0 -> listOfNotNull(since, "今日错误 ${s.errorLogs} 条").joinToString(" · ")
-        s.errorLogs == 0 && summary.success_rate < 100 -> listOfNotNull(since, "站点没有记录错误日志").joinToString(" · ")
-        else -> listOfNotNull(since, "平均 ${Format.millis(summary.avg_latency_ms)}").joinToString(" · ")
+        s.perf == null -> "站点未提供"
+        summary == null -> "近两小时无请求"
+        s.errorLogs > 0 -> "今日错误 ${s.errorLogs} 条"
+        s.errorLogs == 0 && summary.success_rate < 100 -> "未记录错误日志"
+        else -> "平均 ${Format.millis(summary.avg_latency_ms)}"
     }
     val accent = when {
         summary == null -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -398,7 +401,7 @@ private fun SuccessTile(s: DashboardUiState, modifier: Modifier) {
         summary.success_rate < Attention.SUCCESS_WARN_PCT -> legible(StatusColors.warn)
         else -> legible(StatusColors.ok)
     }
-    StatTile("成功率", summary?.let { Attention.pct(it.success_rate) } ?: "—", modifier, hint = hint, accent = accent)
+    StatTile("成功率", summary?.let { Attention.pct(it.success_rate) } ?: "—", modifier, hint = hint, accent = accent, badge = since.takeIf { summary != null })
 }
 
 /** The supplier wallet that runs dry first: that one decides how long the site keeps serving. */
@@ -406,13 +409,14 @@ private fun SuccessTile(s: DashboardUiState, modifier: Modifier) {
 private fun RunwayTile(data: BillingOverview, config: AlertConfig, modifier: Modifier) {
     val tightest = data.accounts.filter { it.active && it.runway_hours != null }.minByOrNull { it.runway_hours ?: Double.MAX_VALUE }
     if (tightest == null) {
-        StatTile("上游最短可用", "—", modifier, hint = "近期没有花费，无法估算", accent = MaterialTheme.colorScheme.onSurfaceVariant)
+        StatTile("上游最短可用", "—", modifier, hint = "近期无花费", accent = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     val low = config.line(tightest.id, data.setting).isLow(tightest)
     StatTile(
         "上游最短可用", Format.span(((tightest.runway_hours ?: 0.0) * 3600).toLong()), modifier,
-        hint = "${tightest.name} · 余额 ${Format.credit(tightest.balance)}",
+        // The name gives way first: the balance is the number that says how urgent it is.
+        hint = tightest.name, hintEnd = "余额 ${Format.credit(tightest.balance)}",
         accent = legible(if (low) StatusColors.bad else StatusColors.ok),
     )
 }
@@ -575,21 +579,28 @@ private fun ProbeStrip(slots: List<com.newapi.admin.data.model.GroupProbeSlot>) 
     }
 }
 
-/** Supplier balances in one line: the total, and whichever wallets need a top-up. */
+/** Supplier balances in one line: the total, and whichever wallets need a top-up, the one that runs dry first leading. */
 @Composable
 private fun UpstreamCard(data: BillingOverview, config: AlertConfig, onClick: () -> Unit) {
-    val low = data.accounts.filter { config.line(it.id, data.setting).isLow(it) }
+    val low = UpstreamAlerts.low(data, config)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = if (low.isEmpty()) MaterialTheme.colorScheme.primary else legible(StatusColors.bad))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("上游余额", style = MaterialTheme.typography.bodyLarge)
-                if (low.isNotEmpty()) Text("余额不足：${low.joinToString("、") { it.name }}", style = MaterialTheme.typography.bodySmall, color = legible(StatusColors.bad), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = if (low.isEmpty()) MaterialTheme.colorScheme.primary else legible(StatusColors.bad))
+                Spacer(Modifier.width(10.dp))
+                Text("上游余额", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(Format.credit(data.accounts.mapNotNull { it.balance }.takeIf { it.isNotEmpty() }?.sum()), style = MaterialTheme.typography.bodyMedium, color = muted)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = muted)
             }
-            Text(Format.credit(data.accounts.mapNotNull { it.balance }.takeIf { it.isNotEmpty() }?.sum()), style = MaterialTheme.typography.bodyMedium, color = muted)
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = muted)
+            // The names get the whole width of the card, under the title, instead of the strip left beside the total.
+            if (low.isNotEmpty()) Text(
+                "${low.size} 个不足：" + low.take(LOW_NAMED).joinToString("、") { it.name } + if (low.size > LOW_NAMED) " 等" else "",
+                style = MaterialTheme.typography.bodySmall, color = legible(StatusColors.bad), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 34.dp, top = 2.dp),
+            )
         }
     }
 }
+
+private const val LOW_NAMED = 4

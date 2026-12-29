@@ -4,13 +4,13 @@ import com.newapi.admin.data.model.Channel
 import com.newapi.admin.data.model.ChannelStatus
 import com.newapi.admin.data.model.UpstreamRateSummary
 
-/** One alert about channels, as a view of the channel tab: which channels it means and what comes first. */
-enum class ChannelFocus(val label: String, val order: String, val none: String) {
-    AUTO_DISABLED("被自动禁用", "最近被禁用的在前", "现在没有被自动禁用的渠道"),
-    EJECTED("被路由暂停", "暂停最久的在前", "现在没有被路由暂停的渠道，近期也没有暂停过"),
-    FAILING("失败率偏高", "失败率高的在前", "现在没有失败率偏高的渠道"),
-    UNPROFITABLE("利润不达标", "不达标分组多的在前", "现在没有利润不达标的渠道"),
-    GROUP_FAULT("故障分组的渠道", "有问题的在前", "这些分组下没有渠道"),
+/** One alert about channels, as a view of the channel tab: which channels it means. [ChannelAlerts.select] puts the worst first. */
+enum class ChannelFocus(val label: String, val none: String) {
+    AUTO_DISABLED("被自动禁用", "现在没有被自动禁用的渠道"),
+    EJECTED("被路由暂停", "现在没有被路由暂停的渠道，近期也没有暂停过"),
+    FAILING("失败率偏高", "现在没有失败率偏高的渠道"),
+    UNPROFITABLE("利润不达标", "现在没有利润不达标的渠道"),
+    GROUP_FAULT("故障分组的渠道", "这些分组下没有渠道"),
 }
 
 /**

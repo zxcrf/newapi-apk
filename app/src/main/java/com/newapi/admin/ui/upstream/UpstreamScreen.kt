@@ -247,7 +247,6 @@ private fun LazyListScope.balances(data: BillingOverview, config: AlertConfig, l
                 selected = lowOnly, onClick = { onLowOnly(!lowOnly) }, label = { Text("余额不足 · ${low.size}") },
                 trailingIcon = if (lowOnly) ({ Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(18.dp)) }) else null,
             )
-            if (lowOnly) Text("最先用完的在前", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (lowOnly && low.isEmpty()) item { Notice("现在没有余额不足的钱包", "低于提醒线、且没有设为不提醒的钱包才会列在这里。") }
@@ -322,9 +321,6 @@ private fun LazyListScope.reconciliation(data: BillingOverview, state: UpstreamU
     if (shown.isEmpty()) item { Notice("没有符合条件的账单差异", "上游扣费与本站用量的差在容许误差内时，不算异常。") }
     // Looking for anomalies, the key with the most unexplained money comes first; otherwise wallets keep their usual order.
     val worstFirst = state.filter == KeyFilter.ABNORMAL
-    if (worstFirst && shown.isNotEmpty()) item {
-        Text("只看有计费异常的密钥 · 对不上的金额大的在前", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
-    }
     val accounts = if (worstFirst) data.accounts.sortedByDescending { a -> shown.filter { it.account_id == a.id }.sumOf(::abnormalAmount) } else sortAccounts(data.accounts)
     accounts.forEach { account ->
         val keys = shown.filter { it.account_id == account.id }.let { if (worstFirst) it.sortedByDescending(::abnormalAmount) else it }

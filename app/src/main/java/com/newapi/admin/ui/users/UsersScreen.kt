@@ -141,7 +141,7 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
                     scrollBehavior = scrollBehavior,
                 )
                 FilterStrip {
-                    // First in the strip: it decides which users are listed at all, and in what order.
+                    // First in the strip: it decides which users are listed at all, worst first.
                     PickerChip(
                         if (focus == null) "告警" else focus.label + if (state.loading || state.refreshing) "" else " · ${state.total}",
                         active = focus != null, onClick = { pickRisk = true }, onClear = { vm.setRisk(null) },
@@ -167,9 +167,8 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
             listState = listState,
             emptyText = if (focus != null) "现在没有${focus.label}的用户" else "没有找到用户",
             // Opening the tab shows who needs attention today before any search or filter.
-            header = if (focus != null) ({
-                item(key = "focus") { FocusNote(focus, onClear = { vm.setRisk(null) }) }
-            }) else if (!filter.isDefault || risks.isEmpty() || state.items.isEmpty()) null else ({
+            // Under an alert the chip above already names it, with its count and the way back, so the list starts at once.
+            header = if (focus != null || !filter.isDefault || risks.isEmpty() || state.items.isEmpty()) null else ({
                 item(key = "attention") { SectionTitle("需要关注 · ${risks.size} 位") }
                 items(if (allRisks) risks else risks.take(RISKS_SHOWN), key = { "risk-${it.user.id}" }) { r ->
                     RiskCard(r, onClick = { editTarget = r.user }, onQuota = { quotaTarget = r.user }, onLogs = { onOpenLogs(r.user.username) })
@@ -215,7 +214,7 @@ fun UsersScreen(vm: UsersViewModel = viewModel(), onOpenLogs: (String) -> Unit =
 
     if (pickRisk) {
         PickerSheet(
-            title = "只看有这类告警的用户", options = RiskFocus.entries.map { PickerOption(it, it.label, it.order) }, selected = focus,
+            title = "只看有这类告警的用户", options = RiskFocus.entries.map { PickerOption(it, it.label) }, selected = focus,
             onPick = { if (it != focus) vm.setRisk(it); pickRisk = false }, onDismiss = { pickRisk = false },
             onClear = if (focus != null) ({ vm.setRisk(null); pickRisk = false }) else null,
         )
@@ -341,15 +340,6 @@ private fun UserCard(
 }
 
 private const val RISKS_SHOWN = 5
-
-/** Says which alert the list is showing and how it is ordered, with the way back to every user. */
-@Composable
-private fun FocusNote(focus: RiskFocus, onClear: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("只看${focus.label}的用户 · ${focus.order}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        TextButton(onClick = onClear) { Text("看全部用户") }
-    }
-}
 
 /** One user that needs attention, with the numbers behind the verdict and the top-up one tap away. */
 @Composable

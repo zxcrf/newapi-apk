@@ -8,11 +8,11 @@ data class UserUsage(val today: Long = 0, val prior: Long = 0, val todayCount: L
 
 enum class RiskKind(val label: String) { NEGATIVE("余额为负"), EMPTY("已用完"), RUNNING_OUT("快用完"), SPIKE("消费突增") }
 
-/** One alert about users, as a view of the users tab: which of the [RiskKind]s it means and what comes first. */
-enum class RiskFocus(val label: String, val order: String) {
-    NEGATIVE("余额为负", "欠得多的在前"),
-    LOW("快用完或已用完", "已用完的在前，其后按还能用几天"),
-    SPIKE("今日消费突增", "今日消费多的在前"),
+/** One alert about users, as a view of the users tab: which of the [RiskKind]s it means. [UserRisks.select] puts the worst first. */
+enum class RiskFocus(val label: String) {
+    NEGATIVE("余额为负"),
+    LOW("快用完或已用完"),
+    SPIKE("今日消费突增"),
 }
 
 /** A customer the operator should look at today without having picked them by hand. */
