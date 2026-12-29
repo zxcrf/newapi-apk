@@ -149,7 +149,7 @@ private fun DueNote(count: Int, loading: Boolean, onClear: () -> Unit) {
             trailingIcon = { Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(18.dp)) },
         )
         Text(
-            if (count == 0) (if (loading) "正在读取余额…" else "现在没有人低于约定余额") else "差得多的在前",
+            if (count > 0) "" else if (loading) "正在读取余额…" else "现在没有人低于约定余额",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 8.dp),
         )
         TextButton(onClick = onClear) { Text("看全部") }

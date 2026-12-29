@@ -102,15 +102,28 @@ fun KeyValue(label: String, value: String, modifier: Modifier = Modifier, valueC
 
 /** Big number tile for dashboards. */
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier = Modifier, hint: String? = null, accent: Color = MaterialTheme.colorScheme.primary) {
+fun StatTile(
+    label: String, value: String, modifier: Modifier = Modifier, hint: String? = null, accent: Color = MaterialTheme.colorScheme.primary,
+    /** A short figure beside the label, where the row has room to spare: a change, or the period counted. */
+    badge: String? = null, badgeColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    /** The figure the hint is about. It is never cut: a long [hint] gives way to it. */
+    hintEnd: String? = null,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (badge != null) Text(badge, style = MaterialTheme.typography.labelMedium, color = badgeColor, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
+            }
             Spacer(Modifier.height(6.dp))
             Text(value, style = MaterialTheme.typography.headlineSmall, color = accent, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (hint != null) {
+            if (hint != null || hintEnd != null) {
                 Spacer(Modifier.height(2.dp))
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row {
+                    if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (hintEnd != null) Text(hintEnd, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = if (hint != null) 6.dp else 0.dp))
+                }
             }
         }
     }
