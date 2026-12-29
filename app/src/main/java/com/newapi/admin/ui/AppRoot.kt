@@ -9,10 +9,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
@@ -175,7 +178,9 @@ private fun MainScaffold(snackbar: SnackbarHostState) {
                     enter = slideInVertically(initialOffsetY = { it }) + expandVertically(expandFrom = Alignment.Top),
                     exit = slideOutVertically(targetOffsetY = { it }) + shrinkVertically(shrinkTowards = Alignment.Top),
                 ) {
-                    NavigationBar {
+                    // 60dp instead of 80: icon and label still fit, and every page gains the difference.
+                    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    NavigationBar(Modifier.height(60.dp + inset)) {
                         topLevelDestinations.forEach { d ->
                             val selected = destination?.hierarchy?.any { it.route == d.route } == true
                             NavigationBarItem(
