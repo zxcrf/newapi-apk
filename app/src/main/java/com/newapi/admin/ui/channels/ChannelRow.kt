@@ -227,6 +227,8 @@ private fun extras(channel: Channel, cost: UpstreamRateSummary?, traffic: Channe
         if (channel.balance != 0.0) "余额 ${Format.usd(channel.balance)}" to (if (channel.balance < 0) bad else if (channel.balance < LOW_BALANCE) warn else null) else null,
         if (cost != null && cost.basis.known) "成本 ×${trimNumber(cost.basis.ratio)}${if (cost.basis.stale) "（过期）" else ""}" to null else null,
         traffic?.takeIf { it.ejected }?.let { "路由暂停：${pause(it)}" to warn },
+        // Back in rotation, said plainly and without colour: nothing is wrong now, but the pauses were moments ago.
+        traffic?.takeIf { it.recovered }?.let { t -> "刚恢复，近期被暂停 ${t.ejections} 次" + (ejectReasonText(t.reason).ifBlank { null }?.let { "（上次：$it）" } ?: "") to null },
         traffic?.let(::recent)?.ifEmpty { null }?.let { it to (if (traffic.failing) bad else null) },
     )
     return buildAnnotatedString {

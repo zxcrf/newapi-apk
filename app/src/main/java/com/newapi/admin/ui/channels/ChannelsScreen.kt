@@ -24,7 +24,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.Alignment
+import com.newapi.admin.ui.common.legible
+import com.newapi.admin.ui.theme.StatusColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.admin.data.ChannelTypes
 import com.newapi.admin.data.model.Channel
+import com.newapi.admin.data.ops.ChannelFocus
 import com.newapi.admin.ui.common.SectionTitle
 import com.newapi.admin.ui.common.CompactTopBar
 import com.newapi.admin.ui.common.ConfirmDialog
@@ -73,6 +81,15 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
     var menuOpen by remember { mutableStateOf(false) }
     var pickType by remember { mutableStateOf(false) }
     var pickGroup by remember { mutableStateOf(false) }
+    var pickFocus by remember { mutableStateOf(false) }
+    val focus = filter.focus
+
+    // An alert tapped on the overview arrives here as a ready-made filter.
+    LaunchedEffect(Unit) {
+        ChannelFilterRequest.pending.collect { request ->
+            if (request != null) { ChannelFilterRequest.pending.value = null; vm.apply(request) }
+        }
+    }
 
     val card: @Composable (Channel) -> Unit = { c ->
         ChannelRow(
@@ -119,12 +136,20 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
                     },
                 )
                 FilterStrip {
+                    // First in the strip: it decides which channels are listed at all, and in what order.
+                    // The number is what the alert counts: for pauses the ones paused now, not the ones listed after them as just back.
+                    val counted = if (focus == ChannelFocus.EJECTED) state.items.count { attention.traffic[it.id]?.ejected == true } else state.total
+                    PickerChip(
+                        if (focus == null) "告警" else focus.label + if (state.loading || state.refreshing) "" else " · $counted",
+                        active = focus != null, onClick = { pickFocus = true }, onClear = { vm.setFocus(null) },
+                    )
                     listOf("enabled" to "已启用", "disabled" to "已禁用").forEach { (value, label) ->
                         FilterChip(selected = filter.status == value, onClick = { vm.setStatus(if (filter.status == value) "" else value) }, label = { Text(label) })
                     }
                     PickerChip(filter.group.ifEmpty { "分组" }, active = filter.group.isNotEmpty(), onClick = { pickGroup = true }, onClear = { vm.setGroup("") })
                     PickerChip(filter.type?.let(ChannelTypes::name) ?: "类型", active = filter.type != null, onClick = { pickType = true }, onClear = { vm.setType(null) })
-                    MenuChip(
+                    // An alert brings its own order, worst first, so there is nothing to choose while one is shown.
+                    if (focus == null) MenuChip(
                         sortOptions, "${filter.sortBy}:${filter.sortOrder}",
                         onSelect = { v -> val (by, order) = v.split(':'); vm.setSort(by, order) },
                         active = filter.sortBy != "priority",
@@ -140,9 +165,11 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
             modifier = Modifier.padding(padding),
             contentPadding = PaddingValues(bottom = 96.dp),
             listState = listState,
-            emptyText = "没有符合条件的渠道",
+            emptyText = focus?.none ?: "没有符合条件的渠道",
             // Opening the tab answers "which channels need me" before anything is filtered or sorted.
-            header = if (!pinned) null else ({
+            header = if (focus != null) ({
+                item(key = "focus") { FocusNote(focus, filter, onClear = { vm.setFocus(null) }) }
+            }) else if (!pinned) null else ({
                 item(key = "attention") { SectionTitle("需要关注 · ${attention.autoDisabled.size + troubled.size} 个", Modifier.padding(horizontal = 8.dp)) }
                 items(attention.autoDisabled, key = { "pinned-${it.id}" }) { c ->
                     card(c)
@@ -153,10 +180,29 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
                 item(key = "everything") { SectionTitle("全部渠道", Modifier.padding(horizontal = 8.dp)) }
             }),
         ) {
-            items(state.items, key = { it.id }) { c ->
-                card(c)
+            if (focus == ChannelFocus.EJECTED) {
+                // A pause lasts minutes, so by the time the alert is tapped the channel may be back: those stay listed, apart.
+                val (paused, back) = state.items.partition { attention.traffic[it.id]?.ejected == true }
+                if (paused.isNotEmpty()) item(key = "paused") { SectionTitle("暂停中 · ${paused.size} 个", Modifier.padding(horizontal = 8.dp)) }
+                items(paused, key = { it.id }) { c -> card(c) }
+                if (back.isNotEmpty()) item(key = "back") { SectionTitle("刚恢复 · ${back.size} 个", Modifier.padding(horizontal = 8.dp)) }
+                items(back, key = { it.id }) { c -> card(c) }
+            } else {
+                items(state.items, key = { it.id }) { c ->
+                    card(c)
+                }
             }
         }
+    }
+
+    if (pickFocus) {
+        // A group fault needs the groups it is about, which only the alert itself can bring along.
+        val offered = ChannelFocus.entries.filter { it != ChannelFocus.GROUP_FAULT || it == focus }
+        PickerSheet(
+            title = "只看有这类告警的渠道", options = offered.map { PickerOption(it, it.label, it.order) }, selected = focus,
+            onPick = { if (it != focus) vm.setFocus(it); pickFocus = false }, onDismiss = { pickFocus = false },
+            onClear = if (focus != null) ({ vm.setFocus(null); pickFocus = false }) else null,
+        )
     }
 
     if (pickGroup) {
@@ -207,6 +253,22 @@ fun ChannelsScreen(onEdit: (Int) -> Unit, vm: ChannelsViewModel = viewModel(), o
             onDismiss = { testTarget = null },
             onCustom = { vm.test(c, it); testTarget = null },
         )
+    }
+}
+
+/** Says which alert the list is showing and how it is ordered, with the way back to every channel. */
+@Composable
+private fun FocusNote(focus: ChannelFocus, filter: ChannelFilter, onClear: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(
+                if (focus == ChannelFocus.GROUP_FAULT) "只看分组 ${filter.focusGroups.joinToString("、")} 的渠道 · ${focus.order}" else "只看${focus.label}的渠道 · ${focus.order}",
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+            if (filter.focusNote.isNotBlank()) Text(filter.focusNote, style = MaterialTheme.typography.bodySmall, color = legible(StatusColors.bad), maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = onClear) { Text("看全部渠道") }
     }
 }
 

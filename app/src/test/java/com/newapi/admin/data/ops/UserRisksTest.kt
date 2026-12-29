@@ -82,4 +82,16 @@ class UserRisksTest {
         val usage = mapOf("u2" to UserUsage(today = 5), "u3" to UserUsage(today = 9), "u1" to UserUsage(prior = 7))
         assertEquals(listOf(3, 2, 4, 1), UserRisks.byTodaySpend(users, usage).map { it.id })
     }
+
+    @Test
+    fun `each alert lists its own users, worst first`() {
+        val out = risks(
+            listOf(user(1, 500.0), user(2, 10.0), user(3, 0.0), user(4, -1.0), user(5, 2.0), user(6, -30.0)),
+            listOf(row(1, 0, 9.0)) + steady(2, 5.0) + steady(3, 1.0) + steady(5, 5.0),
+        )
+        assertEquals("whoever owes most", listOf(6, 4), UserRisks.select(out, RiskFocus.NEGATIVE).map { it.user.id })
+        assertEquals("the empty one, then by the days left", listOf(3, 5, 2), UserRisks.select(out, RiskFocus.LOW).map { it.user.id })
+        assertEquals(listOf(1), UserRisks.select(out, RiskFocus.SPIKE).map { it.user.id })
+        assertEquals("nobody is listed twice or dropped", out.size, RiskFocus.entries.sumOf { UserRisks.select(out, it).size })
+    }
 }

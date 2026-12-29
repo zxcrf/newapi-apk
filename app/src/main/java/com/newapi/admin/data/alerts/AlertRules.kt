@@ -1,5 +1,7 @@
 package com.newapi.admin.data.alerts
 
+import com.newapi.admin.data.ops.ChannelFocus
+import com.newapi.admin.data.ops.UpstreamFocus
 import com.newapi.admin.data.Format
 import com.newapi.admin.data.model.BillingAccount
 import com.newapi.admin.data.model.BillingOverview
@@ -88,6 +90,13 @@ object AlertRules {
     const val ROUTE_UPSTREAM = "upstream"
     const val ROUTE_CHANNELS = "channels"
     const val ROUTE_DASHBOARD = "dashboard"
+
+    /** After the screen, a route may say what the alert was about, so the tap lands on the rows the notification spoke of. */
+    const val ROUTE_GROUPS = "groups:"
+    const val ROUTE_SEPARATOR = "\u001f"
+    fun routeTo(focus: UpstreamFocus): String = "$ROUTE_UPSTREAM#${focus.name}"
+    fun routeTo(focus: ChannelFocus): String = "$ROUTE_CHANNELS#${focus.name}"
+    fun routeToGroups(groups: List<String>): String = "$ROUTE_CHANNELS#$ROUTE_GROUPS${groups.joinToString(ROUTE_SEPARATOR)}"
     private const val STALE_MIN_SECONDS = 3 * 3600L
 
     /** Leaving the low state takes 10% more than the line, or a balance hovering around it would ring every time. */
@@ -124,12 +133,14 @@ object AlertRules {
             low = if (!ring) null else Alert(
                 if (low.size == 1) lowTitle(low[0]) else "${low.size} 个上游余额不足",
                 if (low.size == 1) listOf(lowDetail(low[0])) else low.map { "${it.name}：${Format.credit(it.balance)}，${runway(it.runway_hours)}" },
+                routeTo(UpstreamFocus.LOW),
             ),
             anomaly = if (confirmed.isEmpty()) null else Alert(
                 "上游计费异常 ${confirmed.size} 处",
                 confirmed.sortedByDescending { abs(it.third.deviation) }.map { (_, key, cell) ->
                     "${key.channelNames} ${cell.day.drop(5)}：${if (cell.deviation >= 0) "多扣" else "少扣"} ${Format.credit(abs(cell.deviation))}，${VerdictReason.join(cell.reasons)}"
                 },
+                routeTo(UpstreamFocus.ABNORMAL),
             ),
             trouble = if (newTroubles.isEmpty()) null else Alert("上游余额没有更新，预警可能不准", troubles.values.toList()),
             clearLow = low.isEmpty(),
@@ -186,7 +197,7 @@ object AlertRules {
             channels = if (fresh.isEmpty()) null else Alert(
                 if (fresh.size == 1) "渠道被自动禁用：${fresh[0].name}" else "${fresh.size} 个渠道被自动禁用",
                 if (fresh.size == 1) listOf(fresh[0].statusReason.ifBlank { "服务器没有给出原因" }) else fresh.map { c -> c.name + if (c.statusReason.isBlank()) "" else "：${c.statusReason}" },
-                ROUTE_CHANNELS,
+                routeTo(ChannelFocus.AUTO_DISABLED),
             ),
             clearChannels = autoDisabled.isEmpty(),
         )
@@ -203,7 +214,7 @@ object AlertRules {
             groups = if (fresh.isEmpty()) null else Alert(
                 "分组故障：${fresh.joinToString("、") { it.group }}",
                 fresh.map { g -> "${g.group}：" + g.last_error.ifBlank { "探测全部失败" } },
-                ROUTE_DASHBOARD,
+                routeToGroups(fresh.map { it.group }),
             ),
             clearGroups = down.isEmpty(),
         )

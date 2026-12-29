@@ -73,6 +73,8 @@ data class DashboardUiState(
     val monitorWindow: String = "90m",
     /** Fork: supplier wallets, for root on a site that reconciles its suppliers. */
     val upstream: BillingOverview? = null,
+    /** When the figures were last asked for, epoch seconds; the alerts are only as fresh as this. */
+    val checkedAt: Long = 0,
 )
 
 class DashboardViewModel : ViewModel() {
@@ -90,13 +92,23 @@ class DashboardViewModel : ViewModel() {
     /** Pull-to-refresh and the refresh button: also re-reads what is otherwise shared for a few minutes. */
     fun reload() = refresh(force = true)
 
+    /**
+     * Coming back to the page: what it says about channels goes out of date within minutes, a pause by health routing
+     * lasts one to eight, so anything older than [STALE_SECONDS] is read again instead of being shown as current.
+     */
+    fun refreshIfStale() {
+        val s = _state.value
+        if (s.loading || s.refreshing || s.checkedAt == 0L) return
+        if (System.currentTimeMillis() / 1000 - s.checkedAt >= STALE_SECONDS) refresh()
+    }
+
     fun refresh(force: Boolean = false) {
         val me = Graph.store.current.user
         val isRoot = me?.isRoot == true
         val isAdmin = me?.isAdmin == true
         viewModelScope.launch {
-            _state.update { it.copy(refreshing = it.status != null, loading = it.status == null, error = null, isRoot = isRoot, isAdmin = isAdmin) }
             val now = System.currentTimeMillis() / 1000
+            _state.update { it.copy(refreshing = it.status != null, loading = it.status == null, error = null, isRoot = isRoot, isAdmin = isAdmin, checkedAt = now) }
             val todayStart = startOfDay(now)
             val yesterdayStart = startOfDay(todayStart - 3600)
             val rangeStart = todayStart - (_state.value.rangeDays - 1) * 86400L
@@ -115,7 +127,8 @@ class DashboardViewModel : ViewModel() {
             // Slower extras fill in as they arrive; the page does not wait for them.
             launch {
                 if (!isRoot) return@launch
-                launch { (service.upstreamOverview(1) as? ApiResult.Ok)?.let { r -> _state.update { it.copy(upstream = r.data) } } }
+                // The same days the reconciliation screen opens on, so both count the same billing anomalies.
+                launch { (service.upstreamOverview(UPSTREAM_DAYS) as? ApiResult.Ok)?.let { r -> _state.update { it.copy(upstream = r.data) } } }
                 launch { service.channelHealth().getOrNull().let { h -> _state.update { it.copy(health = h) } } }
             }
             launch {
@@ -213,6 +226,8 @@ class DashboardViewModel : ViewModel() {
     private companion object {
         /** The running clock hour plus the one before: recent enough to act on, long enough to have samples. */
         const val PERF_HOURS = 2
+        const val UPSTREAM_DAYS = 7
+        const val STALE_SECONDS = 45
     }
 
     private fun startOfDay(epoch: Long): Long {
