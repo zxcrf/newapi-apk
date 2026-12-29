@@ -65,8 +65,44 @@ class PersistentCookieJar(private val store: SessionStore) : CookieJar {
     fun hasCookie(name: String): Boolean = cookies.any { it.name == name && it.expiresAt > System.currentTimeMillis() }
 
     @Synchronized
+    fun hasCookie(name: String, url: HttpUrl): Boolean =
+        cookies.any { it.name == name && it.expiresAt > System.currentTimeMillis() && it.servesHost(url.host) }
+
+    /**
+     * Offers [to] the cookies that [from] gets: the same site under another address. A cookie that needs TLS is not
+     * handed to a plain-text address.
+     */
+    @Synchronized
+    fun copyHost(from: HttpUrl, to: HttpUrl) {
+        cookies.filter { it.servesHost(from.host) }.mapNotNull { it.forHost(to) }.forEach { copy ->
+            cookies.removeAll { it.name == copy.name && it.domain == copy.domain && it.path == copy.path }
+            cookies.add(copy)
+        }
+        persist()
+    }
+
+    /** Forgets the cookies of [host] that [keep] does not get as well. */
+    @Synchronized
+    fun dropHost(host: HttpUrl, keep: HttpUrl) {
+        cookies.removeAll { it.servesHost(host.host) && !it.servesHost(keep.host) }
+        persist()
+    }
+
+    @Synchronized
     fun clear() {
         cookies.clear()
         store.clearCookies()
     }
+}
+
+internal fun Cookie.servesHost(host: String): Boolean = if (hostOnly) domain == host else host == domain || host.endsWith(".$domain")
+
+/** This cookie for [to] alone, or null when it may only travel over TLS and [to] is not. */
+internal fun Cookie.forHost(to: HttpUrl): Cookie? {
+    if (secure && !to.isHttps) return null
+    val copy = Cookie.Builder().name(name).value(value).hostOnlyDomain(to.host).path(path)
+    if (persistent) copy.expiresAt(expiresAt)
+    if (secure) copy.secure()
+    if (httpOnly) copy.httpOnly()
+    return copy.build()
 }

@@ -3,6 +3,7 @@ package com.newapi.admin.data.alerts
 import android.content.Context
 import com.newapi.admin.data.AppJson
 import com.newapi.admin.data.auth.SessionStore
+import com.newapi.admin.data.withSiteCopied
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -37,9 +38,18 @@ class AlertStore(context: Context, private val session: SessionStore) {
 
     fun saveState(baseUrl: String, state: AlertState) = edit(baseUrl) { it.copy(state = state) }
 
+    /** Gives [to] the rules and progress of [from]: the same site under another address. */
     @Synchronized
-    private fun edit(baseUrl: String, transform: (SiteAlerts) -> SiteAlerts) {
-        val next = bySite.value + (baseUrl to transform(bySite.value[baseUrl] ?: SiteAlerts()))
+    fun copySite(from: String, to: String) = save(bySite.value.withSiteCopied(from, to))
+
+    @Synchronized
+    fun dropSite(site: String) = save(bySite.value - site)
+
+    @Synchronized
+    private fun edit(baseUrl: String, transform: (SiteAlerts) -> SiteAlerts) =
+        save(bySite.value + (baseUrl to transform(bySite.value[baseUrl] ?: SiteAlerts())))
+
+    private fun save(next: Map<String, SiteAlerts>) {
         prefs.edit().putString(KEY, AppJson.encodeToString(serializer, next)).apply()
         bySite.value = next
     }

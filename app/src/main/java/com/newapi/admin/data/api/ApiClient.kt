@@ -345,6 +345,20 @@ class ApiClient(
         }
     }
 
+    /**
+     * Asks [base], another address of the signed-in site, to renew the session and hands the answer to [then]
+     * while no other request can renew. Nothing is stored here: [then] decides whether the session moves there.
+     * The refresh cookie has to be in the jar for that address already.
+     */
+    suspend fun <T> renewSessionAt(base: String, then: suspend (RawResponse) -> T): T = refreshMutex.withLock {
+        suspend fun call(sid: String): RawResponse {
+            val headers = if (sid.isBlank()) emptyMap() else mapOf("X-Auth-Session" to sid)
+            return executeRaw("POST", "/api/user/auth/refresh", headers = headers, auth = false, base = base)
+        }
+        val raw = call(store.current.sid)
+        then(if (raw.httpStatus == 409 && raw.code == "AUTH_SESSION_MISMATCH") call("") else raw)
+    }
+
     fun applyBundle(bundle: AuthBundle) {
         store.update { s ->
             s.copy(
@@ -405,7 +419,7 @@ class ApiClient(
 
     // ---------------------------------------------------------------- misc
 
-    private fun networkMessage(e: IOException): String {
+    fun networkMessage(e: IOException): String {
         val m = e.message ?: e.javaClass.simpleName
         return when {
             e is java.net.UnknownHostException -> "无法解析站点域名，请检查地址和网络"
