@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
@@ -29,6 +29,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newapi.admin.data.Format
@@ -40,10 +41,11 @@ import com.newapi.admin.ui.common.WarnChip
 import com.newapi.admin.ui.common.legible
 import com.newapi.admin.ui.theme.StatusColors
 
-// Widths of the figures at the right edge, for the default font size. They never depend on the content, so every
-// figure stands exactly below the one of the row above, and E2E lines up with the cache share.
+// Widths of the figures at the right edge, for the default font size. They do not depend on the content, so every
+// figure stands exactly below the one of the row above, and E2E lines up with the cache share. Only a figure that
+// would not fit, such as a first token after a minute or a request of ten, takes more instead of being cut off.
 private const val TTFT_WIDTH = 64
-private const val LAST_WIDTH = 58
+private const val LAST_WIDTH = 62
 private const val TOKEN_WIDTH = 44
 
 /**
@@ -110,8 +112,8 @@ private fun RequestRow(log: LogEntry, extra: LogExtra, modifier: Modifier) {
 @Composable
 private fun RowScope.Timing(log: LogEntry, extra: LogExtra, style: TextStyle) {
     if (!log.is_stream) Text("非流", style = style, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.figure(TTFT_WIDTH))
-    else Figure("TTFT ", if (extra.frtSeconds > 0) fmtSeconds(extra.frtSeconds) else "—", TTFT_WIDTH, style, frtColor(extra.frtSeconds))
-    Figure("E2E ", log.totalTime(), LAST_WIDTH, style)
+    else Figure("TTFT ", if (extra.frtSeconds > 0) fmtDuration(extra.frtSeconds) else "—", TTFT_WIDTH, style, frtColor(extra.frtSeconds), endGap = 4.dp)
+    Figure("E2E ", log.totalTimeText(extra), LAST_WIDTH, style)
 }
 
 @Composable
@@ -122,17 +124,17 @@ private fun RowScope.Tokens(log: LogEntry, extra: LogExtra, style: TextStyle) {
 }
 
 @Composable
-private fun Modifier.figure(width: Int): Modifier = width((width * LocalConfiguration.current.fontScale).dp)
+private fun Modifier.figure(width: Int): Modifier = widthIn(min = (width * LocalConfiguration.current.fontScale).dp)
 
 @Composable
-private fun Figure(label: String, value: String, width: Int, style: TextStyle, color: Color = MaterialTheme.colorScheme.onSurface) {
+private fun Figure(label: String, value: String, width: Int, style: TextStyle, color: Color = MaterialTheme.colorScheme.onSurface, endGap: Dp = 0.dp) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
         buildAnnotatedString {
             withStyle(SpanStyle(color = muted, fontWeight = FontWeight.Normal, fontSize = 11.sp)) { append(label) }
             append(value)
         },
-        style = style, color = color, maxLines = 1, softWrap = false, modifier = Modifier.figure(width),
+        style = style, color = color, maxLines = 1, softWrap = false, modifier = Modifier.figure(width).padding(end = endGap),
     )
 }
 
@@ -181,9 +183,6 @@ internal fun frtColor(seconds: Double): Color = when (FirstTokenPace.of(seconds)
     FirstTokenPace.BAD -> legible(StatusColors.bad)
 }
 
-/** The server only keeps whole seconds and cuts off the rest. */
-internal fun LogEntry.totalTime(): String = if (use_time > 0) "${use_time}s" else "<1s"
-
 /** 451 · 6.3K · 188K · 1.2M: at most four characters and a unit. */
 private fun compactTokens(n: Long): String = when {
     n < 1_000 -> n.toString()
@@ -191,7 +190,3 @@ private fun compactTokens(n: Long): String = when {
     n < 1_000_000 -> String.format(java.util.Locale.US, "%.0fK", n / 1000.0)
     else -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
 }
-
-/** Whole seconds are rounded up, so a figure never reads "10s" or "30s" while its colour says it is over the limit. */
-private fun fmtSeconds(seconds: Double): String =
-    if (seconds <= 0) "—" else if (seconds < 10) String.format(java.util.Locale.US, "%.1fs", seconds) else "${kotlin.math.ceil(seconds).toLong()}s"

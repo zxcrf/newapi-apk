@@ -150,12 +150,12 @@ private class Figure(val label: String, val value: String, val color: Color)
 @Composable
 private fun KeyFigures(log: LogEntry, extra: LogExtra) {
     val scheme = MaterialTheme.colorScheme
-    val figures = listOfNotNull(
+    val figures = listOf(
         Figure("费用", Format.quota(log.quota), scheme.primary),
-        if (log.is_stream) Figure("TTFT 首字", if (extra.frtSeconds > 0) String.format(Locale.US, "%.2fs", extra.frtSeconds) else "—", frtColor(extra.frtSeconds))
+        if (log.is_stream) Figure("TTFT 首字", if (extra.frtSeconds > 0) fmtDuration(extra.frtSeconds) else "—", frtColor(extra.frtSeconds))
         else Figure("TTFT 首字", "非流", scheme.onSurfaceVariant),
-        Figure("E2E 总耗时", log.totalTime(), scheme.onSurface),
-        extra.tokensPerSecond(log)?.let { Figure("速度 token/s", String.format(Locale.US, "%.1f", it), scheme.onSurface) },
+        Figure("E2E 总耗时", log.totalTimeText(extra), scheme.onSurface),
+        Figure("速度", fmtTokensPerSecond(log.tokensPerSecond(extra)), scheme.onSurface),
     )
     val config = LocalConfiguration.current
     val perRow = if (figures.size == 4 && config.screenWidthDp / config.fontScale < 340) 2 else figures.size
