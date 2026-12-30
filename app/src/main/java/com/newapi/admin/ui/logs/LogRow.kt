@@ -113,7 +113,7 @@ private fun RequestRow(log: LogEntry, extra: LogExtra, modifier: Modifier) {
 private fun RowScope.Timing(log: LogEntry, extra: LogExtra, style: TextStyle) {
     if (!log.is_stream) Text("非流", style = style, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.figure(TTFT_WIDTH))
     else Figure("TTFT ", if (extra.frtSeconds > 0) fmtDuration(extra.frtSeconds) else "—", TTFT_WIDTH, style, frtColor(extra.frtSeconds), endGap = 4.dp)
-    Figure("E2E ", log.totalTimeText(extra), LAST_WIDTH, style)
+    Figure("E2E ", fmtDuration(log.totalSeconds(extra)), LAST_WIDTH, style)
 }
 
 @Composable

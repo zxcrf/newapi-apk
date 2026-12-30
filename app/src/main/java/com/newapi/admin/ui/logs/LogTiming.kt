@@ -39,7 +39,4 @@ internal fun fmtDuration(seconds: Double): String {
     return "${whole / 60}m ${whole % 60}s"
 }
 
-/** Without the precise value, a total of zero only says that the request took less than a second. */
-internal fun LogEntry.totalTimeText(extra: LogExtra): String = totalSeconds(extra).let { if (it > 0) fmtDuration(it) else "<1s" }
-
 internal fun fmtTokensPerSecond(rate: Double?): String = if (rate == null) "—" else "${rate.roundToLong()} t/s"

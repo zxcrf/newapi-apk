@@ -154,7 +154,7 @@ private fun KeyFigures(log: LogEntry, extra: LogExtra) {
         Figure("费用", Format.quota(log.quota), scheme.primary),
         if (log.is_stream) Figure("TTFT 首字", if (extra.frtSeconds > 0) fmtDuration(extra.frtSeconds) else "—", frtColor(extra.frtSeconds))
         else Figure("TTFT 首字", "非流", scheme.onSurfaceVariant),
-        Figure("E2E 总耗时", log.totalTimeText(extra), scheme.onSurface),
+        Figure("E2E 总耗时", fmtDuration(log.totalSeconds(extra)), scheme.onSurface),
         Figure("速度", fmtTokensPerSecond(log.tokensPerSecond(extra)), scheme.onSurface),
     )
     val config = LocalConfiguration.current

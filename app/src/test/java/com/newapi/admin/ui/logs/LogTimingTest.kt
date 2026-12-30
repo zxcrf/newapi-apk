@@ -51,11 +51,11 @@ class LogTimingTest {
             val extra = LogExtra.from(log)
             assertEquals(other, 5.0, log.totalSeconds(extra), 1e-9)
             assertEquals(other, 60.0, log.tokensPerSecond(extra)!!, 1e-9)
-            assertEquals(other, "5.0s", log.totalTimeText(extra))
+            assertEquals(other, "5.0s", fmtDuration(log.totalSeconds(extra)))
         }
         val empty = LogEntry(other = "")
         assertNull(empty.tokensPerSecond(LogExtra.from(empty)))
-        assertEquals("<1s", empty.totalTimeText(LogExtra.from(empty)))
+        assertEquals("0.0s", fmtDuration(empty.totalSeconds(LogExtra.from(empty))))
     }
 
     @Test fun `durations keep one decimal and turn to minutes at sixty seconds`() {
