@@ -9,6 +9,8 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Values pulled from the log's `other` JSON that drive the timing / token / billing panels. */
 internal class LogExtra(
     val frtMs: Double,
+    /** The whole request in milliseconds; 0 on logs from before the server stored it, and on errors. */
+    val useTimeMs: Double,
     val promptTokens: Long,
     /** Anthropic counts cached tokens apart from the prompt; everyone else includes them. */
     private val claude: Boolean,
@@ -52,9 +54,6 @@ internal class LogExtra(
         else -> "流异常"
     }
 
-    fun tokensPerSecond(log: LogEntry): Double? =
-        if (log.use_time > 0 && log.completion_tokens > 0) log.completion_tokens.toDouble() / log.use_time else null
-
     /** Price of one million tokens at the given effective ratio (ratio 1 == quota 1 per token). */
     fun pricePerM(ratio: Double): String = Format.quota((ratio * (if (groupRatio > 0) groupRatio else 1.0) * 1_000_000).toLong())
 
@@ -84,6 +83,7 @@ internal class LogExtra(
             ).joinToString(" · ")
             return LogExtra(
                 frtMs = d("frt"),
+                useTimeMs = d("use_time_ms"),
                 promptTokens = log.prompt_tokens,
                 claude = b("claude"),
                 cacheRead = l("cache_tokens"),
@@ -112,7 +112,7 @@ internal fun groupDigits(n: Long): String = String.format(java.util.Locale.US, "
 
 private val otherLabels = mapOf(
     "model_ratio" to "模型倍率", "completion_ratio" to "补全倍率", "group_ratio" to "分组倍率", "model_price" to "模型单价",
-    "cache_ratio" to "缓存倍率", "cache_tokens" to "缓存 tokens", "cache_creation_tokens" to "缓存写入 tokens", "frt" to "首字延迟 (ms)",
+    "cache_ratio" to "缓存倍率", "cache_tokens" to "缓存 tokens", "cache_creation_tokens" to "缓存写入 tokens", "frt" to "首字延迟 (ms)", "use_time_ms" to "总耗时 (ms)",
     "upstream_model_name" to "上游模型", "is_model_mapped" to "模型重定向", "reasoning_effort" to "推理强度", "billing_mode" to "计费模式",
     "request_path" to "请求路径", "text_input" to "文本输入", "text_output" to "文本输出", "image" to "图片", "audio" to "音频",
     "web_search" to "联网搜索", "user_group_ratio" to "用户分组倍率", "admin_info" to "管理信息", "stream_status" to "流状态",
