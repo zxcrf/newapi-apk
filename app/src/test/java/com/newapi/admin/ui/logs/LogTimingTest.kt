@@ -18,26 +18,26 @@ class LogTimingTest {
         assertEquals(rate?.let { "$it t/s" } ?: "—", fmtTokensPerSecond(log.tokensPerSecond(extra)))
     }
 
-    @Test fun `the precise duration is used as it is, however short the generating`() =
-        check(log(38, true, 3, 3863, 3910), 3.91, 809)
+    @Test fun `the precise duration wins, and the rate is the output over all of it`() =
+        check(log(38, true, 3, 3863, 3910), 3.91, 10)
 
-    @Test fun `a stream leaves out the wait for its first token`() =
-        check(log(300, true, 5, 2000, 5000), 5.0, 100)
+    @Test fun `a stream does not leave out the wait for its first token`() =
+        check(log(300, true, 5, 2000, 5000), 5.0, 60)
 
-    @Test fun `without streaming the first token time is not taken off`() =
+    @Test fun `without streaming the rate is the same`() =
         check(log(300, false, 5, 2000, 5000), 5.0, 60)
 
     @Test fun `a first token time below zero counts as none`() =
         check(log(300, true, 5, -1000, 5000), 5.0, 60)
 
     @Test fun `an old log falls back to whole seconds`() =
-        check(log(300, true, 5, 2000, null), 5.0, 100)
+        check(log(300, true, 5, 2000, null), 5.0, 60)
 
-    @Test fun `an old log with less than a second of generating has no rate`() =
-        check(log(100, true, 5, 4900, null), 5.0, null)
+    @Test fun `a first token just before the end still leaves a rate`() =
+        check(log(100, true, 5, 4900, null), 5.0, 20)
 
     @Test fun `an old stream is never shorter than its first token`() =
-        check(log(38, true, 3, 3863, null), 3.863, null)
+        check(log(38, true, 3, 3863, null), 3.863, 10)
 
     @Test fun `no output has no rate`() =
         check(log(0, true, 5, 2000, 5000), 5.0, null)

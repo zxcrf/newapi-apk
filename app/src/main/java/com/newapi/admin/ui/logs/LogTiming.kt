@@ -16,19 +16,12 @@ internal fun LogEntry.totalSeconds(extra: LogExtra): Double = when {
 }
 
 /**
- * Output tokens per second of generating: the whole time less the wait for the first token, which a request without
- * streaming does not have. Null where the generating time is unknown.
+ * Output tokens per second over the whole request, the wait for the first token included: taking that wait off
+ * turned a short answer after a long wait into a rate no model reaches. Null without output or without a duration.
  */
 internal fun LogEntry.tokensPerSecond(extra: LogExtra): Double? {
-    if (completion_tokens <= 0) return null
-    val precise = extra.useTimeMs > 0
-    val totalMs = if (precise) extra.useTimeMs else use_time * 1000.0
-    val frtMs = if (is_stream) maxOf(extra.frtMs, 0.0) else 0.0
-    val generationMs = totalMs - frtMs
-    if (generationMs <= 0) return null
-    // Whole seconds are off by up to one, so less than a second left over says nothing.
-    if (!precise && frtMs > 0 && generationMs < 1000) return null
-    return completion_tokens / (generationMs / 1000.0)
+    val seconds = totalSeconds(extra)
+    return if (completion_tokens > 0 && seconds > 0) completion_tokens / seconds else null
 }
 
 /** 3.9s below a minute, 2m 4s from there on. */
